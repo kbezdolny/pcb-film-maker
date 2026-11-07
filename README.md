@@ -1,1 +1,21 @@
-# pcb-stencil-maker
+# PCB Film
+
+Desktop app that turns KiCad Gerbers (copper, mask, silk, Edge.Cuts, drills) into a **1:1 millimetre** UV film: preview, print, and PDF in one window.
+
+Scale is never “fit to page”. Paper can be A5 / A4 / A3 / Letter or a custom size in mm.
+
+## Run
+
+```text
+cd pcb-stencil-maker
+python -m pip install -e ".[dev]"
+python -m pcb_film
+```
+
+## Use
+
+1. **Add files** — drop any mix of `.gbr` / `.drl` into the selected stack. Layers that share Gerber coordinates stay aligned.
+2. **New stack** — another board on the same sheet.
+3. Click a file in the explorer to edit **visible** / **invert**. Placement (X/Y, rotation, mirror, frame, crop marks) is on that file’s stack; the canvas highlights it on the paper.
+4. Drag a stack on the sheet. Mouse wheel zooms the view only (print scale stays 1:1 mm).
+5. **Save PDF** or **Print**. If the driver offers “Fit to page”, leave it off.

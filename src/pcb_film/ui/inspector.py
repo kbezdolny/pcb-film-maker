@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from pcb_film.document import FilmDocument
+
+
+class Inspector(QWidget):
+    def __init__(self, document: FilmDocument, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.document = document
+        self._updating = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+
+        file_box = QGroupBox("File post-processing")
+        file_form = QFormLayout(file_box)
+        self.file_name = QLabel("—")
+        self.file_name.setWordWrap(True)
+        self.file_role = QLabel("—")
+        self.file_path = QLabel("—")
+        self.file_path.setWordWrap(True)
+        self.visible_check = QCheckBox("Visible")
+        self.invert_check = QCheckBox("Invert black / white")
+        self.visible_check.toggled.connect(self._apply_file)
+        self.invert_check.toggled.connect(self._apply_file)
+        file_form.addRow("Name", self.file_name)
+        file_form.addRow("Role", self.file_role)
+        file_form.addRow("Path", self.file_path)
+        file_form.addRow(self.visible_check)
+        file_form.addRow(self.invert_check)
+        layout.addWidget(file_box)
+
+        place_box = QGroupBox("Stack placement")
+        place_form = QFormLayout(place_box)
+        self.stack_name = QLineEdit()
+        self.stack_name.editingFinished.connect(self._apply_stack)
+        self.show_name_check = QCheckBox("Show name on film")
+        self.show_name_check.toggled.connect(self._apply_stack)
+        self.x_spin = self._mm_spin()
+        self.y_spin = self._mm_spin()
+        self.rot_spin = QDoubleSpinBox()
+        self.rot_spin.setRange(-360.0, 360.0)
+        self.rot_spin.setSuffix(" °")
+        self.rot_spin.setDecimals(1)
+        self.x_spin.valueChanged.connect(self._apply_stack)
+        self.y_spin.valueChanged.connect(self._apply_stack)
+        self.rot_spin.valueChanged.connect(self._apply_stack)
+        self.mirror_check = QCheckBox("Mirror")
+        self.frame_check = QCheckBox("Frame")
+        self.frame_width_spin = QDoubleSpinBox()
+        self.frame_width_spin.setRange(0.05, 5.0)
+        self.frame_width_spin.setDecimals(2)
+        self.frame_width_spin.setSingleStep(0.05)
+        self.frame_width_spin.setSuffix(" mm")
+        self.marks_check = QCheckBox("Crop marks")
+        self.mirror_check.toggled.connect(self._apply_stack)
+        self.frame_check.toggled.connect(self._apply_stack)
+        self.frame_width_spin.valueChanged.connect(self._apply_stack)
+        self.marks_check.toggled.connect(self._apply_stack)
+        frame_row = QHBoxLayout()
+        frame_row.addWidget(self.frame_check)
+        frame_row.addWidget(self.frame_width_spin, 1)
+        place_form.addRow("Name", self.stack_name)
+        place_form.addRow(self.show_name_check)
+        place_form.addRow("X", self.x_spin)
+        place_form.addRow("Y", self.y_spin)
+        place_form.addRow("Rotation", self.rot_spin)
+        place_form.addRow(self.mirror_check)
+        place_form.addRow(frame_row)
+        place_form.addRow(self.marks_check)
+        layout.addWidget(place_box)
+        layout.addStretch(1)
+
+        self.document.changed.connect(self.refresh)
+        self.document.selection_changed.connect(self.refresh)
+        self.refresh()
+
+    def _mm_spin(self) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        spin.setRange(-1000.0, 4000.0)
+        spin.setSuffix(" mm")
+        spin.setDecimals(2)
+        spin.setSingleStep(0.5)
+        return spin
+
+    def refresh(self) -> None:
+        self._updating = True
+        layer = self.document.selected_layer()
+        stack = self.document.selected_stack()
+        if layer is None:
+            self.file_name.setText("—")
+            self.file_role.setText("—")
+            self.file_path.setText("Select an imported file.")
+            self.visible_check.setChecked(False)
+            self.invert_check.setChecked(False)
+            self.visible_check.setEnabled(False)
+            self.invert_check.setEnabled(False)
+        else:
+            self.file_name.setText(layer.name)
+            self.file_role.setText(layer.role.value)
+            self.file_path.setText(str(layer.path))
+            self.visible_check.setChecked(layer.visible)
+            self.invert_check.setChecked(layer.invert)
+            self.visible_check.setEnabled(True)
+            self.invert_check.setEnabled(True)
+
+        enabled = stack is not None
+        for widget in (
+            self.stack_name,
+            self.x_spin,
+            self.y_spin,
+            self.rot_spin,
+            self.mirror_check,
+            self.frame_check,
+            self.show_name_check,
+            self.marks_check,
+        ):
+            widget.setEnabled(enabled)
+        if stack is None:
+            self.stack_name.clear()
+            self.show_name_check.setChecked(False)
+            self.frame_width_spin.setEnabled(False)
+        else:
+            self.stack_name.setText(stack.name)
+            self.show_name_check.setChecked(stack.show_name)
+            self.x_spin.setValue(stack.x_mm)
+            self.y_spin.setValue(stack.y_mm)
+            self.rot_spin.setValue(stack.rotation_deg)
+            self.mirror_check.setChecked(stack.mirror)
+            self.frame_check.setChecked(stack.show_frame)
+            self.frame_width_spin.setValue(stack.frame_width_mm)
+            self.frame_width_spin.setEnabled(stack.show_frame)
+            self.marks_check.setChecked(stack.show_crop_marks)
+        self._updating = False
+
+    def _apply_file(self) -> None:
+        if self._updating:
+            return
+        layer = self.document.selected_layer()
+        if layer is None:
+            return
+        layer.visible = self.visible_check.isChecked()
+        layer.invert = self.invert_check.isChecked()
+        self.document.notify_structure()
+
+    def _apply_stack(self) -> None:
+        if self._updating:
+            return
+        stack = self.document.selected_stack()
+        if stack is None:
+            return
+        sender = self.sender()
+        stack.name = self.stack_name.text().strip() or stack.name
+        stack.show_name = self.show_name_check.isChecked()
+        stack.x_mm = self.x_spin.value()
+        stack.y_mm = self.y_spin.value()
+        stack.rotation_deg = self.rot_spin.value()
+        stack.mirror = self.mirror_check.isChecked()
+        stack.show_frame = self.frame_check.isChecked()
+        stack.frame_width_mm = self.frame_width_spin.value()
+        stack.show_crop_marks = self.marks_check.isChecked()
+        if sender is self.stack_name:
+            self.document.notify_structure()
+        else:
+            self.document.notify_changed()
