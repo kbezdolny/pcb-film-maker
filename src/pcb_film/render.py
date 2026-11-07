@@ -1,10 +1,21 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF, QTransform
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+    QTransform,
+)
 from gerbonara import MM
 from gerbonara.graphic_primitives import ArcPoly, Circle
 
@@ -21,7 +32,18 @@ PAGE_BACKDROP = QColor(82, 86, 92)
 STACK_HIGHLIGHT = QColor(30, 120, 220)
 MARK_COLOR = QColor(0, 0, 0)
 NAME_COLOR = QColor(20, 20, 20)
+_BLACK = QColor(0, 0, 0)
+_WHITE = QColor(255, 255, 255)
 _NAME_GAP_MM = 0.6
+
+
+class _Shape:
+    __slots__ = ("dark", "path", "bounds")
+
+    def __init__(self, dark: bool, path: QPainterPath, bounds: QRectF) -> None:
+        self.dark = dark
+        self.path = path
+        self.bounds = bounds
 
 
 def layer_primitives(layer: FilmLayer) -> tuple:
@@ -34,6 +56,63 @@ def layer_primitives(layer: FilmLayer) -> tuple:
         )
         layer._primitives = cached
     return cached
+
+
+def _bounds_key(bounds: Bounds) -> tuple[float, float, float, float]:
+    return (
+        round(float(bounds[0]), 5),
+        round(float(bounds[1]), 5),
+        round(float(bounds[2]), 5),
+        round(float(bounds[3]), 5),
+    )
+
+
+def _primitive_local_bounds(primitive, bounds: Bounds) -> QRectF | None:
+    box = primitive.bounding_box()
+    if not box:
+        return None
+    (x0, y0), (x1, y1) = box
+    if x0 is None or y0 is None or x1 is None or y1 is None:
+        return None
+    left = float(min(x0, x1)) - bounds[0]
+    right = float(max(x0, x1)) - bounds[0]
+    top = bounds[3] - float(max(y0, y1))
+    bottom = bounds[3] - float(min(y0, y1))
+    rect = QRectF(left, top, max(0.0, right - left), max(0.0, bottom - top))
+    if rect.isEmpty():
+        rect = rect.adjusted(-0.01, -0.01, 0.01, 0.01)
+    return rect
+
+
+def layer_shapes(layer: FilmLayer, bounds: Bounds) -> tuple[_Shape, ...]:
+    """Flattened shapes in local millimetres. Built once per crop."""
+    key = _bounds_key(bounds)
+    cached = getattr(layer, "_shapes", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    shapes: list[_Shape] = []
+    for primitive in layer_primitives(layer):
+        path = primitive_path(primitive, bounds)
+        if path.isEmpty():
+            continue
+        rect = _primitive_local_bounds(primitive, bounds)
+        if rect is None:
+            rect = path.boundingRect()
+        shapes.append(_Shape(bool(primitive.polarity_dark), path, rect))
+    result = tuple(shapes)
+    layer._shapes = (key, result)
+    return result
+
+
+def stack_artwork_signature(stack: BoardStack) -> tuple:
+    """Identity of the painted copper. Placement and zoom are not part of it."""
+    return (
+        tuple(
+            (layer.id, layer.visible, layer.invert, layer.role is LayerRole.DRILL)
+            for layer in stack.layers
+        ),
+        _bounds_key(stack.crop_bounds_mm()),
+    )
 
 
 def _map_gerber_point(bounds: Bounds, x: float, y: float) -> QPointF:
@@ -101,7 +180,14 @@ def stack_contains_page_point(stack: BoardStack, point: QPointF, slop_mm: float 
     return False
 
 
-def paint_layer(painter: QPainter, layer: FilmLayer, bounds: Bounds, rect: QRectF) -> None:
+def paint_layer(
+    painter: QPainter,
+    layer: FilmLayer,
+    bounds: Bounds,
+    rect: QRectF,
+    *,
+    cull: QRectF | None = None,
+) -> None:
     # Draw Gerber primitives ourselves. QSvgRenderer drops clear (white) fills
     # when the target is a PDF, which turns pours into solid blobs.
     painter.save()
@@ -109,13 +195,38 @@ def paint_layer(painter: QPainter, layer: FilmLayer, bounds: Bounds, rect: QRect
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-    for primitive in layer_primitives(layer):
-        path = primitive_path(primitive, bounds)
-        if path.isEmpty():
+    # Each primitive is painted on its own. Folding them into one winding-fill
+    # path turns a square pad inside a pour into a hole; a circle often winds
+    # the same way as the pour and stays solid.
+    shapes = layer_shapes(layer, bounds)
+    if cull is not None:
+        hit = cull.adjusted(-0.05, -0.05, 0.05, 0.05)
+        shapes = tuple(shape for shape in shapes if shape.bounds.intersects(hit))
+    for shape in shapes:
+        dark = shape.dark ^ layer.invert
+        painter.setBrush(_BLACK if dark else _WHITE)
+        painter.drawPath(shape.path)
+    painter.restore()
+
+
+def paint_stack_artwork_local(painter: QPainter, stack: BoardStack, cull: QRectF | None = None) -> None:
+    width, height = stack.size_mm()
+    if width <= 0 or height <= 0:
+        return
+    bounds = stack.crop_bounds_mm()
+    local_rect = QRectF(0.0, 0.0, width, height)
+    painter.save()
+    painter.setClipRect(local_rect if cull is None else cull, Qt.ClipOperation.IntersectClip)
+    # Later files paint over earlier ones. Invert flips that file only.
+    # A drill file does not flood the page when inverted; only its holes flip.
+    for layer in stack.layers:
+        if layer.visible and layer.invert and layer.role is not LayerRole.DRILL:
+            painter.fillRect(local_rect, _BLACK)
+            break
+    for layer in stack.layers:
+        if not layer.visible:
             continue
-        dark = bool(primitive.polarity_dark) ^ layer.invert
-        painter.setBrush(QColor(0, 0, 0) if dark else QColor(255, 255, 255))
-        painter.drawPath(path)
+        paint_layer(painter, layer, bounds, local_rect, cull=cull)
     painter.restore()
 
 
@@ -123,24 +234,40 @@ def paint_stack_artwork(painter: QPainter, stack: BoardStack) -> None:
     width, height = stack.size_mm()
     if width <= 0 or height <= 0:
         return
-    bounds = stack.crop_bounds_mm()
-    local_rect = QRectF(0.0, 0.0, width, height)
     painter.save()
     painter.setTransform(stack_page_transform(stack), True)
-    clip = QPainterPath()
-    clip.addRect(local_rect)
-    painter.setClipPath(clip, Qt.ClipOperation.IntersectClip)
-    # Later files paint over earlier ones. Invert flips that file only.
-    # A drill file does not flood the page when inverted; only its holes flip.
-    for layer in stack.layers:
-        if layer.visible and layer.invert and layer.role is not LayerRole.DRILL:
-            painter.fillRect(local_rect, Qt.GlobalColor.black)
-            break
-    for layer in stack.layers:
-        if not layer.visible:
-            continue
-        paint_layer(painter, layer, bounds, local_rect)
+    paint_stack_artwork_local(painter, stack)
     painter.restore()
+
+
+def rasterize_stack_artwork(stack: BoardStack, region: QRectF, pixels_per_mm: float) -> QImage:
+    """Paint one stack's artwork into an image. `region` is in local millimetres."""
+    width = max(region.width(), 0.0)
+    height = max(region.height(), 0.0)
+    if width <= 0.0 or height <= 0.0 or pixels_per_mm <= 0.0:
+        image = QImage(1, 1, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        return image
+    pixel_w = max(1, int(math.ceil(width * pixels_per_mm - 1e-9)))
+    pixel_h = max(1, int(math.ceil(height * pixels_per_mm - 1e-9)))
+    image = QImage(pixel_w, pixel_h, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    board_w, board_h = stack.size_mm()
+    full = (
+        region.left() <= 1e-4
+        and region.top() <= 1e-4
+        and region.right() >= board_w - 1e-4
+        and region.bottom() >= board_h - 1e-4
+    )
+    painter = QPainter(image)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.scale(pixel_w / width, pixel_h / height)
+        painter.translate(-region.left(), -region.top())
+        paint_stack_artwork_local(painter, stack, None if full else region)
+    finally:
+        painter.end()
+    return image
 
 
 def paint_stack_overlays(painter: QPainter, stack: BoardStack) -> None:
@@ -249,7 +376,13 @@ def paint_selection(painter: QPainter, stack: BoardStack) -> None:
     painter.restore()
 
 
-def paint_paper(painter: QPainter, document: FilmDocument, *, highlight_id: str | None) -> None:
+def paint_paper(
+    painter: QPainter,
+    document: FilmDocument,
+    *,
+    highlight_id: str | None,
+    paint_artwork: Callable[[QPainter, BoardStack], None] = paint_stack_artwork,
+) -> None:
     width, height = document.page.size_mm()
     paper = QRectF(0.0, 0.0, width, height)
     painter.fillRect(paper, PAPER_FILL)
@@ -260,7 +393,7 @@ def paint_paper(painter: QPainter, document: FilmDocument, *, highlight_id: str 
     painter.drawRect(paper)
 
     for stack in document.stacks:
-        paint_stack_artwork(painter, stack)
+        paint_artwork(painter, stack)
         paint_stack_overlays(painter, stack)
     if highlight_id:
         selected = document.stack_by_id(highlight_id)
@@ -274,10 +407,11 @@ def paint_document(
     *,
     highlight_id: str | None,
     include_backdrop: bool = False,
+    paint_artwork: Callable[[QPainter, BoardStack], None] = paint_stack_artwork,
 ) -> None:
     if include_backdrop:
         painter.fillRect(painter.viewport(), PAGE_BACKDROP)
     painter.save()
     painter.setClipRect(QRectF(0.0, 0.0, document.page.width_mm, document.page.height_mm))
-    paint_paper(painter, document, highlight_id=highlight_id)
+    paint_paper(painter, document, highlight_id=highlight_id, paint_artwork=paint_artwork)
     painter.restore()

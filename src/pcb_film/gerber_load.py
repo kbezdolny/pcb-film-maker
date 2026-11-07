@@ -119,7 +119,13 @@ class FilmLayer:
         return self.path.name
 
     def bounds_mm(self) -> Bounds:
-        return bounding_box_mm(self.document)
+        # The file is not edited after load. Walking every object on each
+        # repaint is what made a dense board feel stuck while panning.
+        cached = getattr(self, "_bounds_mm", None)
+        if cached is None:
+            cached = bounding_box_mm(self.document)
+            self._bounds_mm = cached
+        return cached
 
 
 def load_layer(path: Path) -> FilmLayer:

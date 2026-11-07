@@ -1,12 +1,68 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, Qt, Signal
-from PySide6.QtGui import QMouseEvent, QPainter, QTransform, QWheelEvent
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPolygonF, QTransform, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
 from pcb_film.document import FilmDocument
-from pcb_film.render import PAGE_BACKDROP, paint_document, stack_contains_page_point
+from pcb_film.render import (
+    PAGE_BACKDROP,
+    paint_document,
+    paint_stack_artwork,
+    rasterize_stack_artwork,
+    stack_artwork_signature,
+    stack_contains_page_point,
+    stack_page_transform,
+)
 from pcb_film.stack import BoardStack
+
+# Keep each cached image inside a size the raster engine can blit comfortably.
+_MAX_SIDE = 4096
+_REFINE_MS = 90
+_SHARP = 0.98
+
+
+class _Raster:
+    """Screen copy of one stack's artwork, in local millimetres."""
+
+    __slots__ = (
+        "signature",
+        "for_ppm",
+        "ppm",
+        "origin_x",
+        "origin_y",
+        "width_mm",
+        "height_mm",
+        "image",
+    )
+
+    def __init__(
+        self,
+        signature: tuple,
+        for_ppm: float,
+        ppm: float,
+        origin_x: float,
+        origin_y: float,
+        width_mm: float,
+        height_mm: float,
+        image: QImage,
+    ) -> None:
+        self.signature = signature
+        self.for_ppm = for_ppm
+        self.ppm = ppm
+        self.origin_x = origin_x
+        self.origin_y = origin_y
+        self.width_mm = width_mm
+        self.height_mm = height_mm
+        self.image = image
+
+    def covers(self, visible: QRectF) -> bool:
+        rect = QRectF(self.origin_x, self.origin_y, self.width_mm, self.height_mm)
+        rect.adjust(-0.05, -0.05, 0.05, 0.05)
+        return rect.contains(visible)
+
+    def sharp_enough(self, desired_ppm: float) -> bool:
+        return self.for_ppm >= desired_ppm * _SHARP
 
 
 class PaperCanvas(QWidget):
@@ -23,10 +79,22 @@ class PaperCanvas(QWidget):
         self._panning = False
         self._pan_origin = QPoint()
         self._pan_start = QPointF()
+        self._rasters: dict[str, _Raster] = {}
+        self._rebuild = False
+        self._refine_now = False
+        self._refine = QTimer(self)
+        self._refine.setSingleShot(True)
+        self._refine.timeout.connect(self._refine_timeout)
         self.setMouseTracking(True)
         self.setMinimumSize(360, 360)
+        # paintEvent fills every pixel itself.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.document.changed.connect(self.update)
         self.document.selection_changed.connect(self.update)
+
+    def _refine_timeout(self) -> None:
+        self._refine_now = True
+        self.update()
 
     def view_transform(self) -> QTransform:
         pixels_per_mm = self._fit_scale() * self._zoom
@@ -48,8 +116,116 @@ class PaperCanvas(QWidget):
             return QPointF()
         return inverted.map(QPointF(pos))
 
+    def _pixels_per_mm(self) -> float:
+        # Physical pixels, so a HiDPI screen does not upscale a soft image.
+        return max(0.05, self._fit_scale() * self._zoom * max(1.0, self.devicePixelRatioF()))
+
+    def _visible_local_rect(self, stack: BoardStack) -> QRectF:
+        width, height = stack.size_mm()
+        board = QRectF(0.0, 0.0, width, height)
+        if self.width() <= 1 or self.height() <= 1:
+            return board
+        # Painter applies the stack transform and then the view. Match that.
+        combined = stack_page_transform(stack) * self.view_transform()
+        inverse, ok = combined.inverted()
+        if not ok:
+            return board
+        local = inverse.map(QPolygonF(QRectF(self.rect()))).boundingRect()
+        return board.intersected(local)
+
+    def _plan_region(self, stack: BoardStack, visible: QRectF, desired: float) -> tuple[QRectF, float]:
+        width, height = stack.size_mm()
+        board = QRectF(0.0, 0.0, width, height)
+        if width * desired <= _MAX_SIDE and height * desired <= _MAX_SIDE:
+            return board, desired
+        max_w = _MAX_SIDE / desired
+        max_h = _MAX_SIDE / desired
+        if visible.width() > max_w or visible.height() > max_h:
+            ppm = min(
+                desired,
+                _MAX_SIDE / max(visible.width(), 1e-6),
+                _MAX_SIDE / max(visible.height(), 1e-6),
+            )
+            return visible.intersected(board), ppm
+        margin_x = min(max(0.0, (max_w - visible.width()) / 2.0), max(visible.width() * 0.85, 1.0))
+        margin_y = min(max(0.0, (max_h - visible.height()) / 2.0), max(visible.height() * 0.85, 1.0))
+        region = visible.adjusted(-margin_x, -margin_y, margin_x, margin_y).intersected(board)
+        if region.width() < 1e-4 or region.height() < 1e-4:
+            region = visible
+        return region, desired
+
+    def _forget_removed_stacks(self) -> None:
+        live = {stack.id for stack in self.document.stacks}
+        for stack_id in list(self._rasters):
+            if stack_id not in live:
+                del self._rasters[stack_id]
+
+    def _ensure_raster(self, stack: BoardStack, visible: QRectF) -> _Raster | None:
+        if visible.isEmpty():
+            return None
+        signature = stack_artwork_signature(stack)
+        desired = self._pixels_per_mm()
+        entry = self._rasters.get(stack.id)
+        if (
+            entry is not None
+            and entry.signature == signature
+            and entry.covers(visible)
+            and entry.sharp_enough(desired)
+        ):
+            return entry
+        # Zoom can scale the previous image for a moment. Panning off it, or
+        # editing the film, has to draw again immediately or a strip goes blank.
+        if (
+            entry is not None
+            and entry.signature == signature
+            and entry.covers(visible)
+            and not self._rebuild
+        ):
+            self._refine.start(_REFINE_MS)
+            return entry
+        region, ppm = self._plan_region(stack, visible, desired)
+        if region.width() <= 0.0 or region.height() <= 0.0 or ppm <= 0.0:
+            return None
+        image = rasterize_stack_artwork(stack, region, ppm)
+        raster = _Raster(
+            signature,
+            desired,
+            image.width() / region.width(),
+            region.left(),
+            region.top(),
+            region.width(),
+            region.height(),
+            image,
+        )
+        self._rasters[stack.id] = raster
+        return raster
+
+    def _paint_cached_artwork(self, painter: QPainter, stack: BoardStack) -> None:
+        width, height = stack.size_mm()
+        if width <= 0.0 or height <= 0.0:
+            return
+        visible = self._visible_local_rect(stack)
+        if visible.isEmpty():
+            return
+        raster = self._ensure_raster(stack, visible)
+        if raster is None or raster.image.isNull():
+            paint_stack_artwork(painter, stack)
+            return
+        painter.save()
+        painter.setTransform(stack_page_transform(stack), True)
+        desired = self._pixels_per_mm()
+        turned = abs(stack.rotation_deg % 90.0) > 0.05
+        soft = turned or abs(raster.ppm - desired) / desired > 0.08
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, soft)
+        target = QRectF(raster.origin_x, raster.origin_y, raster.width_mm, raster.height_mm)
+        painter.drawImage(target, raster.image)
+        painter.restore()
+
     def paintEvent(self, event) -> None:  # noqa: ANN001
         del event
+        self._rebuild = self._refine_now
+        self._refine_now = False
+        self._forget_removed_stacks()
         painter = QPainter(self)
         painter.fillRect(self.rect(), PAGE_BACKDROP)
         painter.setTransform(self.view_transform(), False)
@@ -58,8 +234,10 @@ class PaperCanvas(QWidget):
             self.document,
             highlight_id=self.document.selected_stack_id,
             include_backdrop=False,
+            paint_artwork=self._paint_cached_artwork,
         )
         painter.end()
+        self._rebuild = False
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y()
