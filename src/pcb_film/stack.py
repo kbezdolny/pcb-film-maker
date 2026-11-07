@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from uuid import uuid4
+
+from pcb_film.gerber_load import Bounds, FilmLayer, bounds_size, load_layer, union_bounds
+from pcb_film.roles import LayerRole
+
+
+def _new_id() -> str:
+    return uuid4().hex[:10]
+
+
+@dataclass
+class BoardStack:
+    name: str
+    layers: list[FilmLayer] = field(default_factory=list)
+    id: str = field(default_factory=_new_id)
+    x_mm: float = 10.0
+    y_mm: float = 10.0
+    rotation_deg: float = 0.0
+    mirror: bool = False
+    show_name: bool = True
+    show_frame: bool = True
+    frame_width_mm: float = 0.4
+    show_crop_marks: bool = True
+
+    def add_files(self, paths: list[Path]) -> list[FilmLayer]:
+        added = [load_layer(Path(path)) for path in paths]
+        if self.name.startswith("Stack ") and added and not self.layers:
+            self.name = added[0].path.stem
+        self.layers.extend(added)
+        return added
+
+    def remove_layer(self, layer_id: str) -> bool:
+        before = len(self.layers)
+        self.layers = [layer for layer in self.layers if layer.id != layer_id]
+        return len(self.layers) != before
+
+    def layer_by_id(self, layer_id: str) -> FilmLayer | None:
+        for layer in self.layers:
+            if layer.id == layer_id:
+                return layer
+        return None
+
+    def edge_layer(self) -> FilmLayer | None:
+        for layer in self.layers:
+            if layer.role is LayerRole.EDGE_CUTS:
+                return layer
+        return None
+
+    def crop_bounds_mm(self) -> Bounds:
+        edge = self.edge_layer()
+        if edge is not None:
+            return edge.bounds_mm()
+        boxes = [layer.bounds_mm() for layer in self.layers if layer.visible]
+        if not boxes:
+            boxes = [layer.bounds_mm() for layer in self.layers]
+        return union_bounds(boxes)
+
+    def size_mm(self) -> tuple[float, float]:
+        return bounds_size(self.crop_bounds_mm())
