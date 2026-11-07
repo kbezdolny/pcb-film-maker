@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QPointF, Qt
-from PySide6.QtGui import QDragMoveEvent, QDropEvent
+from PySide6.QtCore import QMimeData, QPointF, QTimer, Qt
+from PySide6.QtGui import QColor, QContextMenuEvent, QDragMoveEvent, QDropEvent, QImage, QPainter
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
+from pcb_film.document import FilmDocument
+from pcb_film.render import paint_document
 from pcb_film.ui.file_explorer import ROLE_LAYER, ROLE_STACK
 from pcb_film.ui.main_window import MainWindow
 
@@ -94,16 +97,116 @@ def test_long_path_does_not_widen_the_window(qapp, fixture_dir: Path, tmp_path: 
     window.close()
 
 
-def test_down_button_reorders_the_selected_file(qapp, fixture_dir: Path) -> None:
+def _menu_action(window: MainWindow, item, label: str):
+    menu = window.explorer.menu_for(item)
+    return next(action for action in menu.actions() if action.text() == label)
+
+
+def _stack_header(window: MainWindow, stack_id: str):
+    listing = window.explorer.list
+    for row in range(listing.count()):
+        item = listing.item(row)
+        if item.data(ROLE_STACK) == stack_id and not item.data(ROLE_LAYER):
+            return item
+    raise AssertionError(f"no header for {stack_id}")
+
+
+def _file_row(window: MainWindow, layer_id: str):
+    listing = window.explorer.list
+    for row in range(listing.count()):
+        item = listing.item(row)
+        if item.data(ROLE_LAYER) == layer_id:
+            return item
+    raise AssertionError(f"no row for {layer_id}")
+
+
+def _right_click_labels(listing, item) -> list[str]:
+    labels: list[str] = []
+
+    def close_popup() -> None:
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            labels.extend(action.text() for action in popup.actions())
+            popup.close()
+
+    pos = listing.visualItemRect(item).center()
+    QTimer.singleShot(0, close_popup)
+    QApplication.sendEvent(
+        listing.viewport(),
+        QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse,
+            pos,
+            listing.viewport().mapToGlobal(pos),
+        ),
+    )
+    return labels
+
+
+def test_right_click_opens_stack_and_file_menus(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.resize(1400, 860)
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr", fixture_dir / "board.drl"])
+    qapp.processEvents()
+    listing = window.explorer.list
+    assert "Add file" in _right_click_labels(listing, _stack_header(window, stack.id))
+    assert "Remove file" in _right_click_labels(listing, _file_row(window, stack.layers[0].id))
+    window.close()
+
+
+def test_visible_hides_a_file_and_a_stack(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    qapp.processEvents()
+    file_visible = _menu_action(window, _file_row(window, stack.layers[0].id), "Visible")
+    assert file_visible.isChecked()
+    file_visible.trigger()
+    assert stack.layers[0].visible is False
+    assert window.document.undo()
+    assert stack.layers[0].visible is True
+
+    stack_visible = _menu_action(window, _stack_header(window, stack.id), "Visible")
+    assert stack_visible.isChecked()
+    stack_visible.trigger()
+    assert stack.visible is False
+    assert window.inspector.stack_visible_check.isChecked() is False
+    window.close()
+
+
+def test_hidden_stack_is_left_off_the_sheet(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    stack = document.add_files([fixture_dir / "pour-F_Cu.gbr"])
+    stack.show_name = False
+    stack.show_frame = False
+    stack.show_crop_marks = False
+
+    def ink() -> int:
+        image = QImage(400, 400, QImage.Format.Format_ARGB32)
+        image.fill(QColor("white"))
+        painter = QPainter(image)
+        painter.scale(8, 8)
+        paint_document(painter, document, highlight_id=None)
+        painter.end()
+        return image.pixelColor(int((stack.x_mm + 2) * 8), int((stack.y_mm + 2) * 8)).red()
+
+    assert ink() < 40
+    stack.visible = False
+    assert ink() > 200
+
+
+def test_file_menu_moves_the_selected_file_down(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files(
         [fixture_dir / "board-F_Cu.gbr", fixture_dir / "board.drl"]
     )
-    window.document.select(stack.id, stack.layers[0].id)
     qapp.processEvents()
-    QTest.mouseClick(window.explorer.down_button, Qt.MouseButton.LeftButton)
+    _menu_action(window, _file_row(window, stack.layers[0].id), "Move down").trigger()
     assert stack.layers[0].path.name == "board.drl"
     assert stack.layers[1].path.name == "board-F_Cu.gbr"
     window.close()
@@ -222,6 +325,36 @@ def test_ctrl_z_undoes_a_paste(qapp, fixture_dir: Path) -> None:
     window.close()
 
 
+def test_file_menu_copies_and_duplicates_a_file(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files(
+        [fixture_dir / "board-F_Cu.gbr", fixture_dir / "board.drl"]
+    )
+    qapp.processEvents()
+    copper = stack.layers[0]
+    _menu_action(window, _file_row(window, copper.id), "Copy and paste").trigger()
+    assert [layer.path.name for layer in stack.layers] == [
+        "board-F_Cu.gbr",
+        "board-F_Cu.gbr",
+        "board.drl",
+    ]
+    assert stack.layers[1].id != copper.id
+    assert stack.layers[1].invert is copper.invert
+
+    _menu_action(window, _file_row(window, copper.id), "Copy").trigger()
+    drill = stack.layers[2]
+    _menu_action(window, _file_row(window, drill.id), "Paste").trigger()
+    assert [layer.path.name for layer in stack.layers] == [
+        "board-F_Cu.gbr",
+        "board-F_Cu.gbr",
+        "board.drl",
+        "board-F_Cu.gbr",
+    ]
+    window.close()
+
+
 def test_copy_and_paste_duplicates_the_stack(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
     window.show()
@@ -236,8 +369,9 @@ def test_copy_and_paste_duplicates_the_stack(qapp, fixture_dir: Path) -> None:
     stack.layers[1].invert = False
     qapp.processEvents()
 
-    window.explorer.copy_button.click()
-    window.explorer.paste_button.click()
+    header = _stack_header(window, stack.id)
+    _menu_action(window, header, "Copy").trigger()
+    _menu_action(window, _stack_header(window, stack.id), "Paste").trigger()
     assert len(window.document.stacks) == 2
     pasted = window.document.selected_stack()
     assert pasted is not None
@@ -252,7 +386,7 @@ def test_copy_and_paste_duplicates_the_stack(qapp, fixture_dir: Path) -> None:
     assert pasted.layers[1].invert is False
 
     stack.layers[0].visible = False
-    window.explorer.paste_button.click()
+    _menu_action(window, _stack_header(window, stack.id), "Paste").trigger()
     second = window.document.stacks[2]
     assert second.layers[0].visible is True
     assert second.name == f"{stack.name} copy 2"

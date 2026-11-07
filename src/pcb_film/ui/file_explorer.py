@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QPainter, QPen
+from PySide6.QtGui import (
+    QColor,
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QPainter,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -130,7 +138,6 @@ class LayerList(QListWidget):
 class FileExplorer(QWidget):
     add_files_requested = Signal()
     new_stack_requested = Signal()
-    remove_requested = Signal()
 
     def __init__(self, document: FilmDocument, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -143,59 +150,29 @@ class FileExplorer(QWidget):
         title.setStyleSheet("font-weight: 600;")
         layout.addWidget(title)
 
-        buttons = QHBoxLayout()
-        self.add_button = QPushButton("Add files")
         self.new_stack_button = QPushButton("New stack")
-        self.remove_button = QPushButton("Remove")
-        self.add_button.clicked.connect(self.add_files_requested.emit)
         self.new_stack_button.clicked.connect(self.new_stack_requested.emit)
-        self.remove_button.clicked.connect(self.remove_requested.emit)
-        buttons.addWidget(self.add_button)
-        buttons.addWidget(self.new_stack_button)
-        buttons.addWidget(self.remove_button)
-        layout.addLayout(buttons)
-
-        stack_row = QHBoxLayout()
-        self.copy_button = QPushButton("Copy")
-        self.paste_button = QPushButton("Paste")
-        self.copy_button.setToolTip("Copy the selected stack (Ctrl+C)")
-        self.paste_button.setToolTip("Paste the copied stack (Ctrl+V)")
-        self.copy_button.clicked.connect(self.document.copy_selected_stack)
-        self.paste_button.clicked.connect(self.document.paste_stack)
-        stack_row.addWidget(self.copy_button)
-        stack_row.addWidget(self.paste_button)
-        stack_row.addStretch(1)
-        layout.addLayout(stack_row)
-
-        order_row = QHBoxLayout()
-        self.up_button = QPushButton("↑")
-        self.down_button = QPushButton("↓")
-        self.up_button.setToolTip("Move file up. Files higher in the list are painted first.")
-        self.down_button.setToolTip("Move file down. The bottom file is painted last and covers the ones above.")
-        self.up_button.clicked.connect(lambda: self.document.move_selected_layer(-1))
-        self.down_button.clicked.connect(lambda: self.document.move_selected_layer(1))
-        order_row.addWidget(self.up_button)
-        order_row.addWidget(self.down_button)
-        order_row.addStretch(1)
-        layout.addLayout(order_row)
+        layout.addWidget(self.new_stack_button)
 
         self.list = LayerList()
+        # The scroll area takes the viewport's right-click, so the menu policy
+        # has to sit on the list itself or the click never opens a menu.
+        self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._open_menu)
         self.list.currentItemChanged.connect(self._on_current_changed)
         self.list.layer_moved.connect(self._on_layer_moved)
         layout.addWidget(self.list, 1)
 
         self.document.structure_changed.connect(self.refresh)
         self.document.selection_changed.connect(self._sync_selection)
-        self.document.selection_changed.connect(self._sync_stack_actions)
-        self.document.stack_clipboard_changed.connect(self._sync_stack_actions)
         self.refresh()
-        self._sync_stack_actions()
 
     def refresh(self) -> None:
         self._refreshing = True
         self.list.clear()
         for stack in self.document.stacks:
-            header = QListWidgetItem(f"▾ {stack.name}")
+            mark = "●" if stack.visible else "○"
+            header = QListWidgetItem(f"▾ {mark} {stack.name}")
             header.setData(ROLE_STACK, stack.id)
             header.setData(ROLE_LAYER, None)
             header.setFlags(header.flags() | Qt.ItemFlag.ItemIsSelectable)
@@ -244,9 +221,107 @@ class FileExplorer(QWidget):
         self.document.notify_structure()
         self.document.selection_changed.emit()
 
-    def _sync_stack_actions(self) -> None:
-        self.copy_button.setEnabled(self.document.selected_stack() is not None)
-        self.paste_button.setEnabled(self.document.has_stack_clipboard())
+    def _open_menu(self, pos) -> None:  # noqa: ANN001
+        item = self.list.itemAt(pos)
+        if item is None or item.data(ROLE_STACK) is None:
+            return
+        menu = self.menu_for(item)
+        menu.exec(self.list.viewport().mapToGlobal(pos))
+
+    def menu_for(self, item: QListWidgetItem) -> QMenu:
+        self._select_item(item)
+        menu = QMenu(self)
+        if item.data(ROLE_LAYER):
+            self._file_menu(menu)
+        else:
+            self._stack_menu(menu)
+        return menu
+
+    def _select_item(self, item: QListWidgetItem) -> None:
+        if item.flags() & Qt.ItemFlag.ItemIsSelectable:
+            self.list.setCurrentItem(item)
+        self.document.select(item.data(ROLE_STACK), item.data(ROLE_LAYER))
+
+    def _stack_menu(self, menu: QMenu) -> None:
+        self._visible_action(menu, self._selected_stack_visible(), self._set_stack_visible)
+        add_file = menu.addAction("Add file")
+        add_file.triggered.connect(self.add_files_requested.emit)
+        remove = menu.addAction("Remove stack")
+        remove.triggered.connect(self.document.remove_selected_stack)
+        menu.addSeparator()
+        self._clipboard_actions(
+            menu,
+            copy=self.document.copy_selected_stack,
+            paste=self.document.paste_stack,
+            duplicate=self.document.duplicate_selected_stack,
+            can_paste=self.document.has_stack_clipboard(),
+        )
+
+    def _file_menu(self, menu: QMenu) -> None:
+        self._visible_action(menu, self._selected_layer_visible(), self._set_layer_visible)
+        remove = menu.addAction("Remove file")
+        remove.triggered.connect(self.document.remove_selected_layer)
+        menu.addSeparator()
+        self._clipboard_actions(
+            menu,
+            copy=self.document.copy_selected_layer,
+            paste=self.document.paste_layer,
+            duplicate=self.document.duplicate_selected_layer,
+            can_paste=self.document.has_layer_clipboard(),
+        )
+        menu.addSeparator()
+        stack = self.document.selected_stack()
+        layer = self.document.selected_layer()
+        index = -1
+        count = 0
+        if stack is not None and layer is not None:
+            count = len(stack.layers)
+            index = next((i for i, item in enumerate(stack.layers) if item.id == layer.id), -1)
+        move_up = menu.addAction("Move up")
+        move_up.setEnabled(index > 0)
+        move_up.triggered.connect(lambda: self.document.move_selected_layer(-1))
+        move_down = menu.addAction("Move down")
+        move_down.setEnabled(0 <= index < count - 1)
+        move_down.triggered.connect(lambda: self.document.move_selected_layer(1))
+
+    def _visible_action(self, menu: QMenu, checked: bool, apply) -> None:  # noqa: ANN001
+        action = menu.addAction("Visible")
+        action.setCheckable(True)
+        action.setChecked(checked)
+        action.triggered.connect(apply)
+
+    def _selected_stack_visible(self) -> bool:
+        stack = self.document.selected_stack()
+        return stack is None or stack.visible
+
+    def _selected_layer_visible(self) -> bool:
+        layer = self.document.selected_layer()
+        return layer is None or layer.visible
+
+    def _set_stack_visible(self, checked: bool) -> None:
+        stack = self.document.selected_stack()
+        if stack is None or stack.visible == checked:
+            return
+        self.document.remember()
+        stack.visible = checked
+        self.document.notify_structure()
+
+    def _set_layer_visible(self, checked: bool) -> None:
+        layer = self.document.selected_layer()
+        if layer is None or layer.visible == checked:
+            return
+        self.document.remember()
+        layer.visible = checked
+        self.document.notify_structure()
+
+    def _clipboard_actions(self, menu: QMenu, *, copy, paste, duplicate, can_paste: bool) -> None:  # noqa: ANN001
+        copy_action = menu.addAction("Copy")
+        copy_action.triggered.connect(copy)
+        paste_action = menu.addAction("Paste")
+        paste_action.setEnabled(can_paste)
+        paste_action.triggered.connect(paste)
+        duplicate_action = menu.addAction("Copy and paste")
+        duplicate_action.triggered.connect(duplicate)
 
     def _sync_selection(self) -> None:
         self._refreshing = True

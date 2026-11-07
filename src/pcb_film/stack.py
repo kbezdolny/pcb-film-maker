@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from pcb_film.gerber_load import Bounds, FilmLayer, bounds_size, load_layer, union_bounds
+from pcb_film.roles import LayerRole
 
 
 def clone_layer(layer: FilmLayer) -> FilmLayer:
@@ -15,7 +16,6 @@ def clone_layer(layer: FilmLayer) -> FilmLayer:
         visible=layer.visible,
         invert=layer.invert,
     )
-from pcb_film.roles import LayerRole
 
 
 def _new_id() -> str:
@@ -35,6 +35,7 @@ class BoardStack:
     show_frame: bool = True
     frame_width_mm: float = 0.4
     show_crop_marks: bool = True
+    visible: bool = True
 
     def clone(self) -> BoardStack:
         """A new stack with the same files and placement. Ids are new."""
@@ -49,6 +50,7 @@ class BoardStack:
             show_frame=self.show_frame,
             frame_width_mm=self.frame_width_mm,
             show_crop_marks=self.show_crop_marks,
+            visible=self.visible,
         )
 
     def add_files(self, paths: list[Path]) -> list[FilmLayer]:

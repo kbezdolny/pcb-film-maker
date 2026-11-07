@@ -90,6 +90,8 @@ class Inspector(QWidget):
         self.stack_name.editingFinished.connect(self._apply_stack)
         self.show_name_check = QCheckBox("Show name on film")
         self.show_name_check.toggled.connect(self._apply_stack)
+        self.stack_visible_check = QCheckBox("Visible")
+        self.stack_visible_check.toggled.connect(self._apply_stack)
         self.x_spin = self._mm_spin()
         self.y_spin = self._mm_spin()
         self.rot_spin = QDoubleSpinBox()
@@ -115,6 +117,7 @@ class Inspector(QWidget):
         frame_row.addWidget(self.frame_check)
         frame_row.addWidget(self.frame_width_spin, 1)
         place_form.addRow("Name", self.stack_name)
+        place_form.addRow(self.stack_visible_check)
         place_form.addRow(self.show_name_check)
         place_form.addRow("X", self.x_spin)
         place_form.addRow("Y", self.y_spin)
@@ -167,15 +170,18 @@ class Inspector(QWidget):
             self.mirror_check,
             self.frame_check,
             self.show_name_check,
+            self.stack_visible_check,
             self.marks_check,
         ):
             widget.setEnabled(enabled)
         if stack is None:
             self.stack_name.clear()
+            self.stack_visible_check.setChecked(False)
             self.show_name_check.setChecked(False)
             self.frame_width_spin.setEnabled(False)
         else:
             self.stack_name.setText(stack.name)
+            self.stack_visible_check.setChecked(stack.visible)
             self.show_name_check.setChecked(stack.show_name)
             self.x_spin.setValue(stack.x_mm)
             self.y_spin.setValue(stack.y_mm)
@@ -207,6 +213,7 @@ class Inspector(QWidget):
         sender = self.sender()
         self.document.remember(coalesce_placement=isinstance(sender, QAbstractSpinBox))
         stack.name = self.stack_name.text().strip() or stack.name
+        stack.visible = self.stack_visible_check.isChecked()
         stack.show_name = self.show_name_check.isChecked()
         stack.x_mm = self.x_spin.value()
         stack.y_mm = self.y_spin.value()

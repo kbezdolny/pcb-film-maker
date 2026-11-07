@@ -56,7 +56,6 @@ class MainWindow(QMainWindow):
         self._build_stack_shortcuts()
         self.explorer.add_files_requested.connect(self._add_files)
         self.explorer.new_stack_requested.connect(self._new_stack)
-        self.explorer.remove_requested.connect(self.document.remove_selected_layer)
 
         self._sync_paper_controls()
 
@@ -115,10 +114,6 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.landscape_check)
 
         bar.addSeparator()
-        add_action = QAction("Add files", self)
-        add_action.triggered.connect(self._add_files)
-        bar.addAction(add_action)
-
         pdf_action = QAction("Save PDF", self)
         pdf_action.triggered.connect(self._save_pdf)
         bar.addAction(pdf_action)

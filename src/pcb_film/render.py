@@ -395,6 +395,8 @@ def paint_paper(
     painter.drawRect(paper)
 
     for stack in document.stacks:
+        if not stack.visible:
+            continue
         paint_artwork(painter, stack)
         paint_stack_overlays(painter, stack)
     if highlight_id:

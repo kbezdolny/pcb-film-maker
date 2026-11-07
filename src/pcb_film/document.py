@@ -6,7 +6,7 @@ from PySide6.QtCore import QObject, Signal
 
 from pcb_film.gerber_load import FilmLayer
 from pcb_film.page import FilmPage
-from pcb_film.stack import BoardStack
+from pcb_film.stack import BoardStack, clone_layer
 
 _UNDO_LIMIT = 40
 
@@ -25,6 +25,7 @@ class FilmDocument(QObject):
         self.selected_layer_id: str | None = None
         self._stack_serial = 1
         self._stack_clipboard: BoardStack | None = None
+        self._layer_clipboard: FilmLayer | None = None
         self._history: list[tuple] = []
         self._redo: list[tuple] = []
         self._open_placement = False
@@ -121,6 +122,7 @@ class FilmDocument(QObject):
                 stack.show_frame,
                 stack.frame_width_mm,
                 stack.show_crop_marks,
+                stack.visible,
             )
             for stack in self.stacks
         )
@@ -151,11 +153,12 @@ class FilmDocument(QObject):
             show_frame,
             frame_width_mm,
             show_crop_marks,
+            stack_visible,
         ) in stacks:
             stack.name = name
             stack.layers = []
-            for layer, visible, invert in layers:
-                layer.visible = visible
+            for layer, layer_visible, invert in layers:
+                layer.visible = layer_visible
                 layer.invert = invert
                 stack.layers.append(layer)
             stack.x_mm = x_mm
@@ -166,6 +169,7 @@ class FilmDocument(QObject):
             stack.show_frame = show_frame
             stack.frame_width_mm = frame_width_mm
             stack.show_crop_marks = show_crop_marks
+            stack.visible = stack_visible
             restored.append(stack)
         self.stacks = restored
         self._stack_serial = serial
@@ -238,6 +242,15 @@ class FilmDocument(QObject):
         source = self._stack_clipboard
         if source is None:
             return None
+        return self._place_stack_copy(source)
+
+    def duplicate_selected_stack(self) -> BoardStack | None:
+        source = self.selected_stack()
+        if source is None:
+            return None
+        return self._place_stack_copy(source)
+
+    def _place_stack_copy(self, source: BoardStack) -> BoardStack:
         self.remember()
         clone = source.clone()
         clone.name = self._copy_name(source.name)
@@ -245,6 +258,46 @@ class FilmDocument(QObject):
         self.stacks.append(clone)
         self.selected_stack_id = clone.id
         self.selected_layer_id = clone.layers[0].id if clone.layers else None
+        self.notify_structure()
+        self.selection_changed.emit()
+        return clone
+
+    def has_layer_clipboard(self) -> bool:
+        return self._layer_clipboard is not None
+
+    def copy_selected_layer(self) -> bool:
+        layer = self.selected_layer()
+        if layer is None:
+            return False
+        self._layer_clipboard = clone_layer(layer)
+        return True
+
+    def paste_layer(self) -> FilmLayer | None:
+        source = self._layer_clipboard
+        stack = self.selected_stack()
+        if source is None or stack is None:
+            return None
+        return self._place_layer_copy(source, stack, self.selected_layer_id)
+
+    def duplicate_selected_layer(self) -> FilmLayer | None:
+        layer = self.selected_layer()
+        stack = self.selected_stack()
+        if layer is None or stack is None:
+            return None
+        return self._place_layer_copy(layer, stack, layer.id)
+
+    def _place_layer_copy(self, source: FilmLayer, stack: BoardStack, after_id: str | None) -> FilmLayer:
+        self.remember()
+        clone = clone_layer(source)
+        index = len(stack.layers)
+        if after_id is not None:
+            for position, layer in enumerate(stack.layers):
+                if layer.id == after_id:
+                    index = position + 1
+                    break
+        stack.layers.insert(index, clone)
+        self.selected_stack_id = stack.id
+        self.selected_layer_id = clone.id
         self.notify_structure()
         self.selection_changed.emit()
         return clone
