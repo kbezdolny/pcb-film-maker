@@ -52,12 +52,38 @@ def test_name_is_zoom_stable_and_outside_the_board(qapp, fixture_dir: Path) -> N
     assert near is not None and far is not None
     assert abs(near.height() - far.height()) < 0.45
     assert abs(near.width() - far.width()) < 1.2
+    assert band.left() >= 1.0
+    assert band.right() <= width - 1.0
     for ink in (near, far):
-        assert ink.left() >= stack.x_mm - 0.4
-        assert ink.right() <= stack.x_mm + width + 0.4
+        assert ink.left() >= stack.x_mm + 0.6
+        assert ink.right() <= stack.x_mm + width - 0.6
         # Band sits above the board, so the title cannot cover copper.
         assert ink.bottom() <= stack.y_mm + 0.3
         assert ink.top() >= stack.y_mm + band.top() - 0.4
+
+
+def test_name_sits_above_the_crop_marks(qapp, fixture_dir: Path) -> None:
+    del qapp
+    stack = _named_stack(fixture_dir)
+    width, _height = stack.size_mm()
+    stack.show_crop_marks = True
+    band = name_band_mm(width, above_mm=3.4)
+    assert band is not None
+    assert band.bottom() <= -3.4
+    assert band.left() >= 1.0
+    assert band.right() <= width - 1.0
+
+
+def test_name_stays_on_the_left_when_mirrored(qapp, fixture_dir: Path) -> None:
+    del qapp
+    stack = _named_stack(fixture_dir)
+    plain = _ink_bounds_mm(stack, 4.0)
+    stack.mirror = True
+    mirrored = _ink_bounds_mm(stack, 4.0)
+    assert plain is not None and mirrored is not None
+    assert abs(plain.left() - mirrored.left()) < 0.6
+    assert abs(plain.right() - mirrored.right()) < 0.6
+    assert abs(plain.top() - mirrored.top()) < 0.6
 
 
 def test_name_can_be_hidden(qapp, fixture_dir: Path) -> None:

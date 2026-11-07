@@ -35,6 +35,9 @@ NAME_COLOR = QColor(20, 20, 20)
 _BLACK = QColor(0, 0, 0)
 _WHITE = QColor(255, 255, 255)
 _NAME_GAP_MM = 0.6
+_NAME_SIDE_MM = 1.5
+_CROP_MARK_MM = 3.0
+_CROP_GAP_MM = 0.4
 
 
 class _Shape:
@@ -143,13 +146,13 @@ def stack_local_size(stack: BoardStack) -> tuple[float, float]:
     return stack.size_mm()
 
 
-def stack_page_transform(stack: BoardStack) -> QTransform:
+def stack_page_transform(stack: BoardStack, *, mirror: bool | None = None) -> QTransform:
     width, height = stack.size_mm()
     transform = QTransform()
     transform.translate(stack.x_mm, stack.y_mm)
     transform.translate(width / 2.0, height / 2.0)
     transform.rotate(stack.rotation_deg)
-    if stack.mirror:
+    if stack.mirror if mirror is None else mirror:
         transform.scale(-1.0, 1.0)
     transform.translate(-width / 2.0, -height / 2.0)
     return transform
@@ -288,14 +291,29 @@ def paint_stack_overlays(painter: QPainter, stack: BoardStack) -> None:
         painter.drawRect(QRectF(-half, -half, width + stack.frame_width_mm, height + stack.frame_width_mm))
     if stack.show_crop_marks:
         _draw_crop_marks(painter, width, height)
-    if stack.show_name and stack.name:
-        _draw_stack_name(painter, stack.name, width)
     painter.restore()
+    if stack.show_name and stack.name:
+        # Mirror flips the artwork. The title stays on the left and still reads left to right.
+        painter.save()
+        painter.setTransform(stack_page_transform(stack, mirror=False), True)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        _draw_stack_name(painter, stack.name, width, above_mm=_name_clearance_mm(stack))
+        painter.restore()
+
+
+def _name_clearance_mm(stack: BoardStack) -> float:
+    """How far the name must sit above the board so it clears the frame and crop marks."""
+    clearance = 0.0
+    if stack.show_frame:
+        clearance = max(clearance, stack.frame_width_mm)
+    if stack.show_crop_marks:
+        clearance = max(clearance, _CROP_GAP_MM + _CROP_MARK_MM)
+    return clearance
 
 
 def _draw_crop_marks(painter: QPainter, width: float, height: float) -> None:
-    mark = 3.0
-    gap = 0.4
+    mark = _CROP_MARK_MM
+    gap = _CROP_GAP_MM
     pen = QPen(MARK_COLOR)
     pen.setWidthF(0.25)
     painter.setPen(pen)
@@ -316,16 +334,19 @@ def _draw_crop_marks(painter: QPainter, width: float, height: float) -> None:
         painter.drawLine(c, d)
 
 
-def name_band_mm(width_mm: float) -> QRectF | None:
+def name_band_mm(width_mm: float, *, above_mm: float = 0.0) -> QRectF | None:
     """Label band above the board, in local millimetres. None when the board is too narrow."""
     if width_mm < 6.0:
         return None
     band = min(3.0, max(1.8, width_mm * 0.08))
-    return QRectF(0.0, -(band + _NAME_GAP_MM), width_mm, band)
+    side = min(_NAME_SIDE_MM, max(0.4, (width_mm - 3.0) / 2.0))
+    # above_mm clears the crop marks and the frame. The gap keeps the title off that line.
+    bottom = -(above_mm + _NAME_GAP_MM)
+    return QRectF(side, bottom - band, width_mm - 2.0 * side, band)
 
 
-def _draw_stack_name(painter: QPainter, name: str, width: float) -> None:
-    band = name_band_mm(width)
+def _draw_stack_name(painter: QPainter, name: str, width: float, *, above_mm: float = 0.0) -> None:
+    band = name_band_mm(width, above_mm=above_mm)
     if band is None:
         return
     # Outlines in millimetres. PDF text-to-path under a scaled painter blows
