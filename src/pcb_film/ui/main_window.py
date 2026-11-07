@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QAction, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSplitter,
     QToolBar,
+    QWidget,
 )
 
 from pcb_film.document import FilmDocument
@@ -29,6 +32,36 @@ GERBER_FILTER = (
     "CAM files (*.gbr *.gbl *.gtl *.gbs *.gts *.gbo *.gto *.gbp *.gtp "
     "*.gm1 *.gko *.drl *.xln *.exc *.ger);;All files (*.*)"
 )
+# Arrow keys slide the selection. Shift is for lining a board up, not for crossing the sheet.
+_NUDGE_STEP_MM = 1.0
+_NUDGE_FINE_STEP_MM = 0.1
+_NUDGE_ARROWS = (
+    ("Left", -1.0, 0.0),
+    ("Right", 1.0, 0.0),
+    ("Up", 0.0, -1.0),
+    ("Down", 0.0, 1.0),
+)
+_ARROW_KEYS = frozenset(
+    {
+        Qt.Key.Key_Left,
+        Qt.Key.Key_Right,
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+    }
+)
+
+
+def _is_arrow_key(event: QKeyEvent) -> bool:
+    return event.key() in _ARROW_KEYS
+
+
+def _inside_spin_box(watched: QObject) -> bool:
+    widget = watched if isinstance(watched, QWidget) else None
+    while widget is not None:
+        if isinstance(widget, QAbstractSpinBox):
+            return True
+        widget = widget.parentWidget()
+    return False
 
 
 class MainWindow(QMainWindow):
@@ -55,6 +88,12 @@ class MainWindow(QMainWindow):
 
         self._build_toolbar()
         self._build_stack_shortcuts()
+        # ShortcutOverride is offered to the focused widget, which inside a spin
+        # box is its text field. That field does not claim Up or Down, so without
+        # this the nudge shortcut would run instead of changing the number.
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
         self.explorer.add_files_requested.connect(self._add_files)
         self.explorer.new_stack_requested.connect(self._new_stack)
 
@@ -80,7 +119,33 @@ class MainWindow(QMainWindow):
         clear_keys.activated.connect(lambda: self.document.select(None, None))
         undo_keys.activated.connect(self._undo)
         redo_keys.activated.connect(self._redo)
-        self._stack_shortcuts = shortcuts
+        nudge_keys = [
+            shortcut
+            for name, dx, dy in _NUDGE_ARROWS
+            for shortcut in (
+                self._nudge_shortcut(name, dx * _NUDGE_STEP_MM, dy * _NUDGE_STEP_MM),
+                self._nudge_shortcut(f"Shift+{name}", dx * _NUDGE_FINE_STEP_MM, dy * _NUDGE_FINE_STEP_MM),
+            )
+        ]
+        self._stack_shortcuts = (*shortcuts, *nudge_keys)
+
+    def _nudge_shortcut(self, sequence: str, dx_mm: float, dy_mm: float) -> QShortcut:
+        shortcut = QShortcut(QKeySequence(sequence), self)
+        shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        shortcut.setAutoRepeat(True)
+        shortcut.activated.connect(lambda dx_mm=dx_mm, dy_mm=dy_mm: self.document.nudge_selected_stacks(dx_mm, dy_mm))
+        return shortcut
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and isinstance(event, QKeyEvent)
+            and _is_arrow_key(event)
+            and _inside_spin_box(watched)
+        ):
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
 
     def _undo(self) -> None:
         if self.document.undo():

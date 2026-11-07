@@ -368,6 +368,18 @@ class FilmDocument(QObject):
         self.selection_changed.emit()
         return stack
 
+    def nudge_selected_stacks(self, dx_mm: float, dy_mm: float) -> bool:
+        """Move every selected stack by the same amount. Repeated nudges are one undo."""
+        stacks = self.selected_stacks()
+        if not stacks or (dx_mm == 0.0 and dy_mm == 0.0):
+            return False
+        self.remember(coalesce_placement=True)
+        for stack in stacks:
+            stack.x_mm += dx_mm
+            stack.y_mm += dy_mm
+        self.notify_changed()
+        return True
+
     def move_selected_layer(self, delta: int) -> bool:
         stack = self.selected_stack()
         layer = self.selected_layer()

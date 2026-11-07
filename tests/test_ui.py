@@ -577,6 +577,88 @@ def test_paper_selects_boxes_and_moves_stacks(qapp, fixture_dir: Path) -> None:
     window.close()
 
 
+def test_arrow_keys_move_selected_stacks(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    first, second, third = _three_boards(window, fixture_dir)
+    first.x_mm, first.y_mm = 12.0, 18.0
+    second.x_mm, second.y_mm = 40.0, 22.0
+    third.x_mm, third.y_mm = 70.0, 30.0
+    window.document.select_stacks([first.id, second.id], primary_id=first.id)
+    qapp.processEvents()
+    origin = [(first.x_mm, first.y_mm), (second.x_mm, second.y_mm), (third.x_mm, third.y_mm)]
+
+    listing = window.explorer.list
+    listing.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(listing, Qt.Key.Key_Right)
+    qapp.processEvents()
+    assert (first.x_mm, first.y_mm) == (origin[0][0] + 1.0, origin[0][1])
+    assert (second.x_mm, second.y_mm) == (origin[1][0] + 1.0, origin[1][1])
+    assert (third.x_mm, third.y_mm) == origin[2]
+    assert window.document.selected_stack_ids == [first.id, second.id]
+
+    window.canvas.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(window.canvas, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert first.y_mm == origin[0][1] + 1.0
+    assert second.y_mm == origin[1][1] + 1.0
+    assert third.y_mm == origin[2][1]
+    assert window.document.selected_stack_ids == [first.id, second.id]
+
+    QTest.keyClick(window.canvas, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+    qapp.processEvents()
+    assert abs(first.x_mm - (origin[0][0] + 1.0 - 0.1)) < 1e-9
+    assert abs(second.x_mm - (origin[1][0] + 1.0 - 0.1)) < 1e-9
+    assert third.x_mm == origin[2][0]
+
+    listing.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(listing, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier)
+    qapp.processEvents()
+    assert abs(first.y_mm - (origin[0][1] + 1.0 - 0.1)) < 1e-9
+    assert abs(second.y_mm - (origin[1][1] + 1.0 - 0.1)) < 1e-9
+    assert third.y_mm == origin[2][1]
+    assert window.document.selected_stack_ids == [first.id, second.id]
+
+    assert window.document.undo()
+    assert (first.x_mm, first.y_mm) == origin[0]
+    assert (second.x_mm, second.y_mm) == origin[1]
+    assert (third.x_mm, third.y_mm) == origin[2]
+
+    window.document.select(None, None)
+    qapp.processEvents()
+    QTest.keyClick(window.canvas, Qt.Key.Key_Right)
+    qapp.processEvents()
+    assert (first.x_mm, first.y_mm) == origin[0]
+
+    window.document.select_stacks([first.id, second.id], primary_id=first.id)
+    qapp.processEvents()
+    name = window.inspector.stack_name
+    name.setFocus()
+    name.setCursorPosition(len(name.text()))
+    cursor = name.cursorPosition()
+    placed = (first.x_mm, second.x_mm)
+    QTest.keyClick(name, Qt.Key.Key_Left)
+    qapp.processEvents()
+    assert name.cursorPosition() == cursor - 1
+    assert (first.x_mm, second.x_mm) == placed
+
+    spin = window.inspector.x_spin
+    spin.setFocus()
+    qapp.processEvents()
+    before = (first.x_mm, first.y_mm, second.x_mm, third.x_mm)
+    QTest.keyClick(spin.lineEdit(), Qt.Key.Key_Up)
+    qapp.processEvents()
+    assert abs(first.x_mm - (before[0] + spin.singleStep())) < 1e-9
+    assert first.y_mm == before[1]
+    assert abs(second.x_mm - (before[2] + spin.singleStep())) < 1e-9
+    assert third.x_mm == before[3]
+    window.close()
+
+
 def test_list_ctrl_and_shift_select_stacks(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
     window.show()

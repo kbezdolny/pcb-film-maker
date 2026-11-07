@@ -8,6 +8,7 @@ from PySide6.QtGui import (
     QDragLeaveEvent,
     QDragMoveEvent,
     QDropEvent,
+    QKeyEvent,
     QMouseEvent,
     QPainter,
     QPen,
@@ -34,6 +35,26 @@ ROLE_STACK = Qt.ItemDataRole.UserRole
 ROLE_LAYER = Qt.ItemDataRole.UserRole + 1
 # Same blue as the paper outline, at 10% opacity, so the list only hints at the selection.
 _GROUP_BACKGROUND = QBrush(QColor(30, 120, 220, 26))
+# The window shortcut moves the selected stacks. The list would otherwise keep these
+# keys for changing the current row, and that shortcut would never run.
+_NUDGE_KEYS = frozenset(
+    {
+        Qt.Key.Key_Left,
+        Qt.Key.Key_Right,
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+    }
+)
+
+
+def _yields_arrow_to_nudge(event: QKeyEvent) -> bool:
+    """An arrow, or Shift+arrow. Ctrl and Alt stay with the list."""
+    if event.key() not in _NUDGE_KEYS:
+        return False
+    extra = event.modifiers()
+    extra &= ~Qt.KeyboardModifier.ShiftModifier
+    extra &= ~Qt.KeyboardModifier.KeypadModifier
+    return extra == Qt.KeyboardModifier.NoModifier
 
 
 class LayerList(QListWidget):
@@ -57,6 +78,16 @@ class LayerList(QListWidget):
         self._drop_line_y: int | None = None
         self._drop_layer_id: str | None = None
         self._handled_press = 0
+
+    def event(self, event: QEvent) -> bool:  # noqa: N802
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and isinstance(event, QKeyEvent)
+            and _yields_arrow_to_nudge(event)
+        ):
+            event.ignore()
+            return False
+        return super().event(event)
 
     def viewportEvent(self, event: QEvent) -> bool:  # noqa: N802
         if isinstance(event, QMouseEvent) and event.type() == QEvent.Type.MouseButtonRelease:
