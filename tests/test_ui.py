@@ -618,3 +618,60 @@ def test_list_ctrl_and_shift_select_stacks(qapp, fixture_dir: Path) -> None:
     assert name.selectedText() == "abcd"
     assert window.document.selected_stack_ids == [first.id, second.id, third.id]
     window.close()
+
+
+def _has_file_row(window: MainWindow, layer_id: str) -> bool:
+    listing = window.explorer.list
+    return any(listing.item(row).data(ROLE_LAYER) == layer_id for row in range(listing.count()))
+
+
+def _click_stack_arrow(window: MainWindow, stack_id: str) -> None:
+    listing = window.explorer.list
+    rect = listing.visualItemRect(_stack_header(window, stack_id))
+    QTest.mouseClick(
+        listing.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(rect.left() + 4, rect.center().y()),
+    )
+
+
+def test_stack_arrow_hides_and_shows_its_files(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files(
+        [fixture_dir / "board-F_Cu.gbr", fixture_dir / "board.drl"]
+    )
+    other = window.document.add_files([fixture_dir / "board-Edge_Cuts.gbr"], new_stack=True)
+    qapp.processEvents()
+    copper = stack.layers[0].id
+    assert _has_file_row(window, copper)
+    assert _has_file_row(window, other.layers[0].id)
+
+    _click_stack_arrow(window, stack.id)
+    qapp.processEvents()
+    assert _stack_header(window, stack.id).text().startswith("▸")
+    assert not _has_file_row(window, copper)
+    assert _has_file_row(window, other.layers[0].id)
+    assert window.document.selected_stack_id == other.id
+
+    header = _stack_header(window, stack.id)
+    QTest.mouseClick(
+        window.explorer.list.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        window.explorer.list.visualItemRect(header).center(),
+    )
+    qapp.processEvents()
+    assert not _has_file_row(window, copper)
+    assert window.document.selected_stack_id == stack.id
+
+    window.document.notify_structure()
+    assert not _has_file_row(window, copper)
+
+    _menu_action(window, _stack_header(window, stack.id), "Expand").trigger()
+    qapp.processEvents()
+    assert _stack_header(window, stack.id).text().startswith("▾")
+    assert _has_file_row(window, copper)
+    window.close()

@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QPushButton,
+    QStyle,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
@@ -39,6 +41,7 @@ class LayerList(QListWidget):
 
     layer_moved = Signal(str, int)
     multi_clicked = Signal(QListWidgetItem, int)
+    fold_clicked = Signal(str)
     _LINE = QColor(30, 120, 220)
 
     def __init__(self) -> None:
@@ -69,6 +72,9 @@ class LayerList(QListWidget):
         if self._modified_press(event):
             event.accept()
             return
+        if self._fold_press(event):
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
@@ -89,6 +95,28 @@ class LayerList(QListWidget):
         self._handled_press = id(event)
         self.setFocus()
         self.multi_clicked.emit(item, int(modifiers.value))
+        return True
+
+    def _fold_press(self, event: QMouseEvent) -> bool:
+        """The arrow at the start of a stack row hides or shows that stack's files."""
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        modifiers = event.modifiers()
+        if modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+            return False
+        pos = event.position().toPoint()
+        item = self.itemAt(pos)
+        if item is None or item.data(ROLE_LAYER) or not item.data(ROLE_STACK):
+            return False
+        rect = self.visualItemRect(item)
+        option = QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        option.rect = rect
+        text_rect = self.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, self)
+        arrow = self.fontMetrics().horizontalAdvance("▸") + 6
+        if pos.x() > text_rect.left() + arrow:
+            return False
+        self.fold_clicked.emit(item.data(ROLE_STACK))
         return True
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
@@ -186,6 +214,7 @@ class FileExplorer(QWidget):
         super().__init__(parent)
         self.document = document
         self._refreshing = False
+        self._collapsed: set[str] = set()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -212,6 +241,7 @@ class FileExplorer(QWidget):
         self.list.currentItemChanged.connect(self._on_current_changed)
         self.list.multi_clicked.connect(self._on_multi_clicked)
         self.list.layer_moved.connect(self._on_layer_moved)
+        self.list.fold_clicked.connect(self._toggle_collapsed)
         layout.addWidget(self.list, 1)
 
         self.document.structure_changed.connect(self.refresh)
@@ -220,10 +250,15 @@ class FileExplorer(QWidget):
 
     def refresh(self) -> None:
         self._refreshing = True
+        scroll = self.list.verticalScrollBar().value()
+        live = {stack.id for stack in self.document.stacks}
+        self._collapsed &= live
         self.list.clear()
         for stack in self.document.stacks:
+            collapsed = stack.id in self._collapsed
             mark = "●" if stack.visible else "○"
-            header = QListWidgetItem(f"▾ {mark} {stack.name}")
+            arrow = "▸" if collapsed else "▾"
+            header = QListWidgetItem(f"{arrow} {mark} {stack.name}")
             header.setData(ROLE_STACK, stack.id)
             header.setData(ROLE_LAYER, None)
             header.setFlags(header.flags() | Qt.ItemFlag.ItemIsSelectable)
@@ -231,6 +266,8 @@ class FileExplorer(QWidget):
             font.setBold(True)
             header.setFont(font)
             self.list.addItem(header)
+            if collapsed:
+                continue
             if not stack.layers:
                 empty = QListWidgetItem("    (empty stack)")
                 empty.setData(ROLE_STACK, stack.id)
@@ -239,8 +276,23 @@ class FileExplorer(QWidget):
                 self.list.addItem(empty)
             for layer in stack.layers:
                 self.list.addItem(self._layer_item(stack, layer))
+        self.list.verticalScrollBar().setValue(scroll)
         self._refreshing = False
         self._sync_selection()
+
+    def _toggle_collapsed(self, stack_id: str) -> None:
+        if stack_id in self._collapsed:
+            self._collapsed.discard(stack_id)
+        else:
+            self._collapsed.add(stack_id)
+        self.refresh()
+
+    def _set_collapsed(self, stack_ids: list[str], collapsed: bool) -> None:
+        if collapsed:
+            self._collapsed.update(stack_ids)
+        else:
+            self._collapsed.difference_update(stack_ids)
+        self.refresh()
 
     def _layer_item(self, stack: BoardStack, layer: FilmLayer) -> QListWidgetItem:
         mark = "●" if layer.visible else "○"
@@ -298,6 +350,10 @@ class FileExplorer(QWidget):
 
     def _stack_menu(self, menu: QMenu) -> None:
         self._visible_action(menu, self._selected_stack_visible(), self._set_stack_visible)
+        stacks = self.document.selected_stacks()
+        folded = bool(stacks) and all(stack.id in self._collapsed for stack in stacks)
+        fold = menu.addAction("Expand" if folded else "Collapse")
+        fold.triggered.connect(lambda: self._set_collapsed([stack.id for stack in stacks], not folded))
         add_file = menu.addAction("Add file")
         add_file.triggered.connect(self.add_files_requested.emit)
         count = len(self.document.selected_stacks())
@@ -385,6 +441,7 @@ class FileExplorer(QWidget):
         target_stack = self.document.selected_stack_id
         target_layer = self.document.selected_layer_id
         chosen: QListWidgetItem | None = None
+        header: QListWidgetItem | None = None
         for row in range(self.list.count()):
             item = self.list.item(row)
             stack_id = item.data(ROLE_STACK)
@@ -394,10 +451,15 @@ class FileExplorer(QWidget):
                 item.setData(Qt.ItemDataRole.BackgroundRole, None)
             if stack_id != target_stack:
                 continue
+            if item.data(ROLE_LAYER) is None and header is None:
+                header = item
             if target_layer and item.data(ROLE_LAYER) == target_layer:
                 chosen = item
             elif target_layer is None and item.data(ROLE_LAYER) is None and chosen is None:
                 chosen = item
+        # A folded stack has no file row, so the header stands in for the selection.
+        if chosen is None:
+            chosen = header
         if chosen is not None:
             self.list.setCurrentItem(chosen)
         elif not chosen_ids:
