@@ -57,6 +57,7 @@ class WrappingLabel(QLabel):
         return QSize(160, self.fontMetrics().lineSpacing())
 
 from pcb_film.document import FilmDocument
+from pcb_film.page import length_from_display, length_to_display
 from pcb_film.stack import BoardStack
 
 
@@ -65,6 +66,7 @@ class Inspector(QWidget):
         super().__init__(parent)
         self.document = document
         self._updating = False
+        self._unit = "mm"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -140,6 +142,28 @@ class Inspector(QWidget):
         self.document.selection_changed.connect(self.refresh)
         self.refresh()
 
+    def set_display_unit(self, unit: str) -> None:
+        self._unit = unit
+        self.refresh()
+
+    def _configure_length_spins(self) -> None:
+        inches = self._unit == "in"
+        if inches:
+            place = (length_to_display(-1000.0, "in"), length_to_display(4000.0, "in"), 3, 0.01, " in")
+            frame = (length_to_display(0.05, "in"), length_to_display(5.0, "in"), 4, 0.001, " in")
+        else:
+            place = (-1000.0, 4000.0, 2, 0.5, " mm")
+            frame = (0.05, 5.0, 2, 0.05, " mm")
+        for spin, limits in ((self.x_spin, place), (self.y_spin, place), (self.frame_width_spin, frame)):
+            low, high, decimals, step, suffix = limits
+            spin.setRange(low, high)
+            spin.setDecimals(decimals)
+            spin.setSingleStep(step)
+            spin.setSuffix(suffix)
+
+    def _length_mm(self, value: float) -> float:
+        return length_from_display(value, self._unit)
+
     def _mm_spin(self) -> QDoubleSpinBox:
         spin = QDoubleSpinBox()
         spin.setRange(-1000.0, 4000.0)
@@ -150,6 +174,7 @@ class Inspector(QWidget):
 
     def refresh(self) -> None:
         self._updating = True
+        self._configure_length_spins()
         layer = self.document.selected_layer()
         stack = self.document.selected_stack()
         if layer is None:
@@ -198,12 +223,12 @@ class Inspector(QWidget):
             self.stack_name.setText(stack.name)
             self._show_flag(self.stack_visible_check, [item.visible for item in stacks])
             self._show_flag(self.show_name_check, [item.show_name for item in stacks])
-            self.x_spin.setValue(stack.x_mm)
-            self.y_spin.setValue(stack.y_mm)
+            self.x_spin.setValue(length_to_display(stack.x_mm, self._unit))
+            self.y_spin.setValue(length_to_display(stack.y_mm, self._unit))
             self.rot_spin.setValue(stack.rotation_deg)
             self._show_flag(self.mirror_check, [item.mirror for item in stacks])
             self._show_flag(self.frame_check, [item.show_frame for item in stacks])
-            self.frame_width_spin.setValue(stack.frame_width_mm)
+            self.frame_width_spin.setValue(length_to_display(stack.frame_width_mm, self._unit))
             self.frame_width_spin.setEnabled(stack.show_frame)
             self._show_flag(self.marks_check, [item.show_crop_marks for item in stacks])
         self._updating = False
@@ -242,9 +267,9 @@ class Inspector(QWidget):
             self.document.notify_structure()
             return
         if sender is self.x_spin:
-            self._shift_stacks(stacks, "x_mm", self.x_spin.value() - primary.x_mm)
+            self._shift_stacks(stacks, "x_mm", self._length_mm(self.x_spin.value()) - primary.x_mm)
         elif sender is self.y_spin:
-            self._shift_stacks(stacks, "y_mm", self.y_spin.value() - primary.y_mm)
+            self._shift_stacks(stacks, "y_mm", self._length_mm(self.y_spin.value()) - primary.y_mm)
         elif sender is self.rot_spin:
             self._shift_stacks(stacks, "rotation_deg", self.rot_spin.value() - primary.rotation_deg)
         elif sender is self.stack_visible_check:
@@ -264,7 +289,7 @@ class Inspector(QWidget):
                 stack.show_frame = checked
         elif sender is self.frame_width_spin:
             for stack in stacks:
-                stack.frame_width_mm = self.frame_width_spin.value()
+                stack.frame_width_mm = self._length_mm(self.frame_width_spin.value())
         elif sender is self.marks_check:
             for stack in stacks:
                 stack.show_crop_marks = self._box_on(self.marks_check)

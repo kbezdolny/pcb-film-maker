@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+MM_PER_INCH = 25.4
+
 # Portrait millimetres. Landscape swaps the two sides.
 # Tabloid turned on its side is Ledger: the same 11 × 17 in sheet.
 PAPER_PRESETS: dict[str, tuple[float, float]] = {
@@ -15,6 +17,19 @@ PAPER_PRESETS: dict[str, tuple[float, float]] = {
 }
 
 DEFAULT_PRESET = "A4"
+
+
+def length_to_display(mm: float, unit: str) -> float:
+    """Show a stored millimetre length in the chosen unit. The film stays in millimetres."""
+    if unit == "in":
+        return mm / MM_PER_INCH
+    return mm
+
+
+def length_from_display(value: float, unit: str) -> float:
+    if unit == "in":
+        return value * MM_PER_INCH
+    return value
 
 
 @dataclass

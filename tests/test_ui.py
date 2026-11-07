@@ -675,3 +675,35 @@ def test_stack_arrow_hides_and_shows_its_files(qapp, fixture_dir: Path) -> None:
     assert _stack_header(window, stack.id).text().startswith("▾")
     assert _has_file_row(window, copper)
     window.close()
+
+
+def test_unit_box_shows_inches_and_stores_millimetres(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    stack.x_mm = 25.4
+    window.document.notify_changed()
+    qapp.processEvents()
+
+    window.unit_combo.setCurrentText("in")
+    qapp.processEvents()
+    assert window.width_spin.suffix() == " in"
+    assert abs(window.width_spin.value() - (210.0 / 25.4)) < 0.001
+    assert window.inspector.x_spin.suffix() == " in"
+    assert abs(window.inspector.x_spin.value() - 1.0) < 0.001
+
+    window.inspector.x_spin.setValue(2.0)
+    assert abs(stack.x_mm - 50.8) < 0.02
+
+    window.preset_combo.setCurrentText("Custom")
+    window.width_spin.setValue(4.0)
+    qapp.processEvents()
+    assert abs(window.document.page.width_mm - 101.6) < 0.05
+
+    window.unit_combo.setCurrentText("mm")
+    qapp.processEvents()
+    assert window.inspector.x_spin.suffix() == " mm"
+    assert abs(window.inspector.x_spin.value() - 50.8) < 0.05
+    assert abs(window.document.page.width_mm - 101.6) < 0.05
+    window.close()

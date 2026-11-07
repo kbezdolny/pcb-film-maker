@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from pcb_film.document import FilmDocument
 from pcb_film.export import FIT_TO_PAGE_REMINDER, export_pdf, print_document
 from pcb_film.gerber_load import GerberLoadError
-from pcb_film.page import PAPER_PRESETS
+from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
 from pcb_film.ui.file_explorer import FileExplorer
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas
@@ -35,6 +35,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.document = FilmDocument()
+        self._unit = "mm"
         self.setWindowTitle("PCB Film")
         self.resize(1400, 860)
 
@@ -100,6 +101,11 @@ class MainWindow(QMainWindow):
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         bar.addWidget(self.preset_combo)
 
+        self.unit_combo = QComboBox()
+        self.unit_combo.addItems(["mm", "in"])
+        self.unit_combo.currentTextChanged.connect(self._on_unit_changed)
+        bar.addWidget(self.unit_combo)
+
         self.width_spin = QDoubleSpinBox()
         self.height_spin = QDoubleSpinBox()
         for spin in (self.width_spin, self.height_spin):
@@ -138,8 +144,9 @@ class MainWindow(QMainWindow):
         self.height_spin.blockSignals(True)
         self.landscape_check.blockSignals(True)
         self.preset_combo.setCurrentText(page.preset)
-        self.width_spin.setValue(page.width_mm)
-        self.height_spin.setValue(page.height_mm)
+        self._configure_paper_spins()
+        self.width_spin.setValue(length_to_display(page.width_mm, self._unit))
+        self.height_spin.setValue(length_to_display(page.height_mm, self._unit))
         self.landscape_check.setChecked(page.landscape)
         custom = page.preset == "Custom"
         self.width_spin.setEnabled(custom)
@@ -150,10 +157,30 @@ class MainWindow(QMainWindow):
         self.height_spin.blockSignals(False)
         self.landscape_check.blockSignals(False)
 
+    def _configure_paper_spins(self) -> None:
+        if self._unit == "in":
+            limits = (length_to_display(10.0, "in"), length_to_display(2000.0, "in"), 3, 0.1, " in")
+        else:
+            limits = (10.0, 2000.0, 1, 1.0, " mm")
+        low, high, decimals, step, suffix = limits
+        for spin in (self.width_spin, self.height_spin):
+            spin.setRange(low, high)
+            spin.setDecimals(decimals)
+            spin.setSingleStep(step)
+            spin.setSuffix(suffix)
+
+    def _paper_mm(self, spin: QDoubleSpinBox) -> float:
+        return length_from_display(spin.value(), self._unit)
+
+    def _on_unit_changed(self, unit: str) -> None:
+        self._unit = unit
+        self._sync_paper_controls()
+        self.inspector.set_display_unit(unit)
+
     def _on_preset_changed(self, name: str) -> None:
         self.document.remember()
         if name == "Custom":
-            self.document.page.set_custom(self.width_spin.value(), self.height_spin.value())
+            self.document.page.set_custom(self._paper_mm(self.width_spin), self._paper_mm(self.height_spin))
         else:
             self.document.page.landscape = self.landscape_check.isChecked()
             self.document.page.apply_preset(name)
@@ -164,7 +191,7 @@ class MainWindow(QMainWindow):
         if self.document.page.preset != "Custom":
             return
         self.document.remember(coalesce_placement=True)
-        self.document.page.set_custom(self.width_spin.value(), self.height_spin.value())
+        self.document.page.set_custom(self._paper_mm(self.width_spin), self._paper_mm(self.height_spin))
         self.document.notify_changed()
 
     def _on_landscape(self, checked: bool) -> None:

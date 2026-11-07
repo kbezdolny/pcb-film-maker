@@ -1,4 +1,4 @@
-from pcb_film.page import FilmPage, PAPER_PRESETS
+from pcb_film.page import FilmPage, PAPER_PRESETS, length_from_display, length_to_display
 
 
 def test_a4_portrait() -> None:
@@ -23,6 +23,13 @@ def test_a6_legal_and_tabloid() -> None:
     page.landscape = True
     page.apply_preset("Tabloid")
     assert page.size_mm() == (431.8, 279.4)
+
+
+def test_lengths_convert_between_mm_and_inches() -> None:
+    assert length_to_display(25.4, "mm") == 25.4
+    assert length_to_display(25.4, "in") == 1.0
+    assert length_from_display(1.0, "in") == 25.4
+    assert abs(length_from_display(length_to_display(215.9, "in"), "in") - 215.9) < 1e-9
 
 
 def test_custom_mm() -> None:
