@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QPainter, QPen
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -17,6 +19,112 @@ from pcb_film.stack import BoardStack
 
 ROLE_STACK = Qt.ItemDataRole.UserRole
 ROLE_LAYER = Qt.ItemDataRole.UserRole + 1
+
+
+class LayerList(QListWidget):
+    """Drag a file within its stack. A line shows the gap it will land in."""
+
+    layer_moved = Signal(str, int)
+    _LINE = QColor(30, 120, 220)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(False)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        # CopyAction, not MoveAction: a move makes Qt delete the dragged row
+        # after the drop, while the stack still has the file.
+        self.setDefaultDropAction(Qt.DropAction.CopyAction)
+        self._drop_gap: int | None = None
+        self._drop_line_y: int | None = None
+        self._drop_layer_id: str | None = None
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if event.source() is self:
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
+        source = self.currentItem()
+        gap, line_y = self._gap_at(event.position().toPoint(), source)
+        if gap is None or line_y is None or source is None:
+            self._clear_drop_line()
+            event.ignore()
+            return
+        self._drop_gap = gap
+        self._drop_line_y = line_y
+        self._drop_layer_id = source.data(ROLE_LAYER)
+        self.viewport().update()
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # noqa: N802
+        self._clear_drop_line()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        source = self.currentItem()
+        gap = self._drop_gap
+        layer_id = self._drop_layer_id
+        if gap is None and source is not None:
+            gap, _line_y = self._gap_at(event.position().toPoint(), source)
+            layer_id = source.data(ROLE_LAYER)
+        self._clear_drop_line()
+        if gap is None or not layer_id:
+            event.ignore()
+            return
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        self.layer_moved.emit(layer_id, gap)
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().paintEvent(event)
+        if self._drop_line_y is None:
+            return
+        painter = QPainter(self.viewport())
+        pen = QPen(self._LINE)
+        pen.setWidth(2)
+        painter.setPen(pen)
+        painter.drawLine(8, self._drop_line_y, self.viewport().width() - 8, self._drop_line_y)
+        painter.end()
+
+    def _clear_drop_line(self) -> None:
+        self._drop_gap = None
+        self._drop_line_y = None
+        self._drop_layer_id = None
+        self.viewport().update()
+
+    def _stack_layer_rows(self, stack_id: str) -> list[int]:
+        return [
+            row
+            for row in range(self.count())
+            if self.item(row).data(ROLE_STACK) == stack_id and self.item(row).data(ROLE_LAYER)
+        ]
+
+    def _gap_at(self, pos, source: QListWidgetItem | None) -> tuple[int | None, int | None]:
+        if source is None or not source.data(ROLE_LAYER):
+            return None, None
+        stack_id = source.data(ROLE_STACK)
+        rows = self._stack_layer_rows(stack_id)
+        if not rows:
+            return None, None
+        target = self.itemAt(pos)
+        if target is not None and target.data(ROLE_STACK) == stack_id and target.data(ROLE_LAYER):
+            index = rows.index(self.row(target))
+            rect = self.visualItemRect(target)
+            if pos.y() < rect.center().y():
+                return index, rect.top()
+            return index + 1, rect.bottom()
+        if target is not None and target.data(ROLE_STACK) == stack_id and not target.data(ROLE_LAYER):
+            rect = self.visualItemRect(self.item(rows[0]))
+            return 0, rect.top()
+        last = self.visualItemRect(self.item(rows[-1]))
+        if pos.y() >= last.bottom():
+            return len(rows), last.bottom()
+        return None, None
 
 
 class FileExplorer(QWidget):
@@ -47,8 +155,21 @@ class FileExplorer(QWidget):
         buttons.addWidget(self.remove_button)
         layout.addLayout(buttons)
 
-        self.list = QListWidget()
+        order_row = QHBoxLayout()
+        self.up_button = QPushButton("↑")
+        self.down_button = QPushButton("↓")
+        self.up_button.setToolTip("Move file up. Files higher in the list are painted first.")
+        self.down_button.setToolTip("Move file down. The bottom file is painted last and covers the ones above.")
+        self.up_button.clicked.connect(lambda: self.document.move_selected_layer(-1))
+        self.down_button.clicked.connect(lambda: self.document.move_selected_layer(1))
+        order_row.addWidget(self.up_button)
+        order_row.addWidget(self.down_button)
+        order_row.addStretch(1)
+        layout.addLayout(order_row)
+
+        self.list = LayerList()
         self.list.currentItemChanged.connect(self._on_current_changed)
+        self.list.layer_moved.connect(self._on_layer_moved)
         layout.addWidget(self.list, 1)
 
         self.document.structure_changed.connect(self.refresh)
@@ -85,7 +206,23 @@ class FileExplorer(QWidget):
         item = QListWidgetItem(text)
         item.setData(ROLE_STACK, stack.id)
         item.setData(ROLE_LAYER, layer.id)
+        item.setFlags(
+            item.flags()
+            | Qt.ItemFlag.ItemIsDragEnabled
+            | Qt.ItemFlag.ItemIsDropEnabled
+        )
         return item
+
+    def _on_layer_moved(self, layer_id: str, new_index: int) -> None:
+        stack = self.document.selected_stack()
+        if stack is None or stack.layer_by_id(layer_id) is None:
+            stack = next((item for item in self.document.stacks if item.layer_by_id(layer_id)), None)
+        if stack is None or not stack.move_layer_before(layer_id, new_index):
+            return
+        self.document.selected_stack_id = stack.id
+        self.document.selected_layer_id = layer_id
+        self.document.notify_structure()
+        self.document.selection_changed.emit()
 
     def _sync_selection(self) -> None:
         self._refreshing = True

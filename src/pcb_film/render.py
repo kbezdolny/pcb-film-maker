@@ -8,6 +8,8 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, 
 from gerbonara import MM
 from gerbonara.graphic_primitives import ArcPoly, Circle
 
+from pcb_film.roles import LayerRole
+
 if TYPE_CHECKING:
     from pcb_film.document import FilmDocument
     from pcb_film.gerber_load import Bounds, FilmLayer
@@ -111,9 +113,7 @@ def paint_layer(painter: QPainter, layer: FilmLayer, bounds: Bounds, rect: QRect
         path = primitive_path(primitive, bounds)
         if path.isEmpty():
             continue
-        dark = bool(primitive.polarity_dark)
-        if layer.invert:
-            dark = not dark
+        dark = bool(primitive.polarity_dark) ^ layer.invert
         painter.setBrush(QColor(0, 0, 0) if dark else QColor(255, 255, 255))
         painter.drawPath(path)
     painter.restore()
@@ -130,10 +130,10 @@ def paint_stack_artwork(painter: QPainter, stack: BoardStack) -> None:
     clip = QPainterPath()
     clip.addRect(local_rect)
     painter.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+    # Later files paint over earlier ones. Invert flips that file only.
+    # A drill file does not flood the page when inverted; only its holes flip.
     for layer in stack.layers:
-        if not layer.visible:
-            continue
-        if layer.invert:
+        if layer.visible and layer.invert and layer.role is not LayerRole.DRILL:
             painter.fillRect(local_rect, Qt.GlobalColor.black)
             break
     for layer in stack.layers:

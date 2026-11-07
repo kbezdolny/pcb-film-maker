@@ -44,6 +44,36 @@ class BoardStack:
                 return layer
         return None
 
+    def _index_of(self, layer_id: str) -> int | None:
+        for index, layer in enumerate(self.layers):
+            if layer.id == layer_id:
+                return index
+        return None
+
+    def move_layer(self, layer_id: str, delta: int) -> bool:
+        index = self._index_of(layer_id)
+        if index is None:
+            return False
+        target = index + delta
+        if target < 0 or target >= len(self.layers):
+            return False
+        self.layers[index], self.layers[target] = self.layers[target], self.layers[index]
+        return True
+
+    def move_layer_before(self, layer_id: str, gap_index: int) -> bool:
+        """Insert the layer into the gap before ``gap_index`` (``len`` means the end)."""
+        index = self._index_of(layer_id)
+        if index is None:
+            return False
+        gap_index = max(0, min(gap_index, len(self.layers)))
+        if gap_index in (index, index + 1):
+            return False
+        layer = self.layers.pop(index)
+        if gap_index > index:
+            gap_index -= 1
+        self.layers.insert(gap_index, layer)
+        return True
+
     def edge_layer(self) -> FilmLayer | None:
         for layer in self.layers:
             if layer.role is LayerRole.EDGE_CUTS:

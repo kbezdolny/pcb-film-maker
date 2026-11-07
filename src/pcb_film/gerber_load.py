@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from gerbonara import ExcellonFile, GerberFile
+from gerbonara import ExcellonFile, GerberFile, Inch, MM
+from gerbonara.cam import FileSettings
 
 from pcb_film.roles import LayerRole, guess_role, looks_like_excellon
+
+# KiCad: "; FORMAT={2:4/ absolute / metric / suppress trailing zeros}"
+_KICAD_DRILL_FORMAT = re.compile(
+    r";\s*FORMAT=\{\s*(-|\d+)\s*:\s*(-|\d+)\s*/\s*([^/]*?)\s*/\s*(inch|metric)\s*/\s*([^}]*)\}",
+    re.IGNORECASE,
+)
+_ZERO_FLAG = re.compile(r"\b(METRIC|INCH|M71|M72)\s*,\s*(LZ|TZ)\b", re.IGNORECASE)
 
 Bounds = tuple[float, float, float, float]
 
@@ -39,6 +48,36 @@ def bounds_size(bounds: Bounds) -> tuple[float, float]:
     return (bounds[2] - bounds[0], bounds[3] - bounds[1])
 
 
+def _kicad_drill_settings(text: str) -> tuple[FileSettings | None, str]:
+    """KiCad's non-decimal drill comment is not enough for gerbonara, which then mis-scales the holes."""
+    match = _KICAD_DRILL_FORMAT.search(text)
+    if match is None:
+        return None, text
+    integer, fractional, notation, unit_name, mode = match.groups()
+    if integer == "-" and fractional == "-" and "decimal" in mode.lower():
+        return None, text
+
+    def digits(value: str) -> int | None:
+        return None if value == "-" else int(value)
+
+    settings = FileSettings(
+        number_format=(digits(integer), digits(fractional)),
+        zeros="trailing" if "trail" in mode.lower() else "leading",
+        unit=Inch if unit_name.lower() == "inch" else MM,
+        notation="incremental" if "increment" in notation.lower() else "absolute",
+    )
+    # METRIC,TZ would override the zero mode and shift every hole.
+    return settings, _ZERO_FLAG.sub(r"\1", text)
+
+
+def _open_excellon(path: Path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    settings, text = _kicad_drill_settings(text)
+    if settings is None:
+        return ExcellonFile.open(path)
+    return ExcellonFile.from_string(text, settings=settings, filename=str(path))
+
+
 def open_cam_file(path: Path):
     path = Path(path)
     if not path.is_file():
@@ -47,7 +86,7 @@ def open_cam_file(path: Path):
     errors: list[str] = []
     if looks_like_excellon(path, role):
         try:
-            return ExcellonFile.open(path)
+            return _open_excellon(path)
         except Exception as exc:  # noqa: BLE001 — gerbonara raises mixed types
             errors.append(f"Excellon: {exc}")
         try:
@@ -60,7 +99,7 @@ def open_cam_file(path: Path):
         except Exception as exc:  # noqa: BLE001
             errors.append(f"Gerber: {exc}")
         try:
-            return ExcellonFile.open(path)
+            return _open_excellon(path)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"Excellon: {exc}")
     raise GerberLoadError(f"Could not open {path.name}: {'; '.join(errors)}")
@@ -86,4 +125,7 @@ class FilmLayer:
 def load_layer(path: Path) -> FilmLayer:
     path = Path(path)
     document = open_cam_file(path)
-    return FilmLayer(path=path, role=guess_role(path), document=document)
+    role = guess_role(path)
+    # Drill hits are clear by default so they read as holes on top of copper.
+    # Uncheck Invert, or move the file under the copper, for solid black hits.
+    return FilmLayer(path=path, role=role, document=document, invert=role is LayerRole.DRILL)

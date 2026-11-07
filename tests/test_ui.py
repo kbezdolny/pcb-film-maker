@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import QMimeData, QPointF, Qt
+from PySide6.QtGui import QDragMoveEvent, QDropEvent
+from PySide6.QtTest import QTest
+
 from pcb_film.ui.file_explorer import ROLE_LAYER, ROLE_STACK
 from pcb_film.ui.main_window import MainWindow
 
@@ -53,4 +57,59 @@ def test_long_path_does_not_widen_the_window(qapp, fixture_dir: Path, tmp_path: 
     assert window.minimumSizeHint().width() <= before + 8
     assert window.inspector.file_path.plainText() == str(source)
     assert window.inspector.file_path.toolTip() == str(source)
+    window.close()
+
+
+def test_down_button_reorders_the_selected_file(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files(
+        [fixture_dir / "board-F_Cu.gbr", fixture_dir / "board.drl"]
+    )
+    window.document.select(stack.id, stack.layers[0].id)
+    qapp.processEvents()
+    QTest.mouseClick(window.explorer.down_button, Qt.MouseButton.LeftButton)
+    assert stack.layers[0].path.name == "board.drl"
+    assert stack.layers[1].path.name == "board-F_Cu.gbr"
+    window.close()
+
+
+def test_drop_reorders_without_removing_the_row(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files(
+        [fixture_dir / "board-F_Cu.gbr", fixture_dir / "board.drl"]
+    )
+    qapp.processEvents()
+    listing = window.explorer.list
+    listing.setCurrentRow(1)
+    target = listing.visualItemRect(listing.item(2)).center()
+    move = QDragMoveEvent(
+        target,
+        Qt.DropAction.MoveAction,
+        QMimeData(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    listing.dragMoveEvent(move)
+    assert listing._drop_line_y is not None
+    event = QDropEvent(
+        QPointF(target),
+        Qt.DropAction.MoveAction,
+        QMimeData(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    listing.dropEvent(event)
+    qapp.processEvents()
+
+    shown = [
+        listing.item(row).data(ROLE_LAYER)
+        for row in range(listing.count())
+        if listing.item(row).data(ROLE_LAYER)
+    ]
+    assert shown == [layer.id for layer in stack.layers]
+    assert [layer.path.name for layer in stack.layers] == ["board.drl", "board-F_Cu.gbr"]
     window.close()

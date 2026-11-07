@@ -84,6 +84,16 @@ class FilmDocument(QObject):
         self.selection_changed.emit()
         return stack
 
+    def move_selected_layer(self, delta: int) -> bool:
+        stack = self.selected_stack()
+        layer = self.selected_layer()
+        if stack is None or layer is None:
+            return False
+        if not stack.move_layer(layer.id, delta):
+            return False
+        self.notify_structure()
+        return True
+
     def remove_selected_layer(self) -> None:
         stack = self.selected_stack()
         if stack is None or self.selected_layer_id is None:
