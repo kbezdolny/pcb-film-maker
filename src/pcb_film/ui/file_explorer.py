@@ -155,6 +155,18 @@ class FileExplorer(QWidget):
         buttons.addWidget(self.remove_button)
         layout.addLayout(buttons)
 
+        stack_row = QHBoxLayout()
+        self.copy_button = QPushButton("Copy")
+        self.paste_button = QPushButton("Paste")
+        self.copy_button.setToolTip("Copy the selected stack (Ctrl+C)")
+        self.paste_button.setToolTip("Paste the copied stack (Ctrl+V)")
+        self.copy_button.clicked.connect(self.document.copy_selected_stack)
+        self.paste_button.clicked.connect(self.document.paste_stack)
+        stack_row.addWidget(self.copy_button)
+        stack_row.addWidget(self.paste_button)
+        stack_row.addStretch(1)
+        layout.addLayout(stack_row)
+
         order_row = QHBoxLayout()
         self.up_button = QPushButton("↑")
         self.down_button = QPushButton("↓")
@@ -174,7 +186,10 @@ class FileExplorer(QWidget):
 
         self.document.structure_changed.connect(self.refresh)
         self.document.selection_changed.connect(self._sync_selection)
+        self.document.selection_changed.connect(self._sync_stack_actions)
+        self.document.stack_clipboard_changed.connect(self._sync_stack_actions)
         self.refresh()
+        self._sync_stack_actions()
 
     def refresh(self) -> None:
         self._refreshing = True
@@ -217,12 +232,21 @@ class FileExplorer(QWidget):
         stack = self.document.selected_stack()
         if stack is None or stack.layer_by_id(layer_id) is None:
             stack = next((item for item in self.document.stacks if item.layer_by_id(layer_id)), None)
-        if stack is None or not stack.move_layer_before(layer_id, new_index):
+        if stack is None:
+            return
+        noted = self.document.remember()
+        if not stack.move_layer_before(layer_id, new_index):
+            if noted:
+                self.document.discard_checkpoint()
             return
         self.document.selected_stack_id = stack.id
         self.document.selected_layer_id = layer_id
         self.document.notify_structure()
         self.document.selection_changed.emit()
+
+    def _sync_stack_actions(self) -> None:
+        self.copy_button.setEnabled(self.document.selected_stack() is not None)
+        self.paste_button.setEnabled(self.document.has_stack_clipboard())
 
     def _sync_selection(self) -> None:
         self._refreshing = True

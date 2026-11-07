@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QCheckBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -192,6 +193,7 @@ class Inspector(QWidget):
         layer = self.document.selected_layer()
         if layer is None:
             return
+        self.document.remember()
         layer.visible = self.visible_check.isChecked()
         layer.invert = self.invert_check.isChecked()
         self.document.notify_structure()
@@ -203,6 +205,7 @@ class Inspector(QWidget):
         if stack is None:
             return
         sender = self.sender()
+        self.document.remember(coalesce_placement=isinstance(sender, QAbstractSpinBox))
         stack.name = self.stack_name.text().strip() or stack.name
         stack.show_name = self.show_name_check.isChecked()
         stack.x_mm = self.x_spin.value()

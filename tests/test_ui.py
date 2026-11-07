@@ -147,3 +147,146 @@ def test_drop_reorders_without_removing_the_row(qapp, fixture_dir: Path) -> None
     assert shown == [layer.id for layer in stack.layers]
     assert [layer.path.name for layer in stack.layers] == ["board.drl", "board-F_Cu.gbr"]
     window.close()
+
+
+def test_ctrl_z_restores_a_deleted_stack(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    stack_id = stack.id
+
+    name = window.inspector.stack_name
+    name.setFocus()
+    name.insert("x")
+    qapp.processEvents()
+    QTest.keyClick(name, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert name.text() == stack.name
+    assert [item.id for item in window.document.stacks] == [stack_id]
+
+    window.explorer.list.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_Delete)
+    qapp.processEvents()
+    assert window.document.stacks == []
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert [item.id for item in window.document.stacks] == [stack_id]
+    window.close()
+
+
+def test_ctrl_y_and_ctrl_shift_z_redo(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    stack_id = stack.id
+    window.explorer.list.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_Delete)
+    qapp.processEvents()
+    assert window.document.undo()
+    assert [item.id for item in window.document.stacks] == [stack_id]
+
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert window.document.stacks == []
+
+    assert window.document.undo()
+    QTest.keyClick(
+        window.explorer.list,
+        Qt.Key.Key_Z,
+        Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+    )
+    qapp.processEvents()
+    assert window.document.stacks == []
+
+    assert window.document.undo()
+    window.document.remember()
+    window.document.stacks[0].x_mm += 1.0
+    assert window.document.redo() is False
+    window.close()
+
+
+def test_ctrl_z_undoes_a_paste(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    window.document.copy_selected_stack()
+    window.document.paste_stack()
+    assert len(window.document.stacks) == 2
+    assert window.document.undo()
+    assert len(window.document.stacks) == 1
+    window.close()
+
+
+def test_copy_and_paste_duplicates_the_stack(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files(
+        [fixture_dir / "board-F_Cu.gbr", fixture_dir / "board.drl"]
+    )
+    stack.x_mm = 12.0
+    stack.y_mm = 18.0
+    stack.rotation_deg = 90.0
+    stack.mirror = True
+    stack.layers[1].invert = False
+    qapp.processEvents()
+
+    window.explorer.copy_button.click()
+    window.explorer.paste_button.click()
+    assert len(window.document.stacks) == 2
+    pasted = window.document.selected_stack()
+    assert pasted is not None
+    assert pasted.id != stack.id
+    assert pasted.name == f"{stack.name} copy"
+    assert pasted.x_mm == 20.0
+    assert pasted.y_mm == 26.0
+    assert pasted.rotation_deg == 90.0
+    assert pasted.mirror is True
+    assert [layer.path for layer in pasted.layers] == [layer.path for layer in stack.layers]
+    assert [layer.id for layer in pasted.layers] != [layer.id for layer in stack.layers]
+    assert pasted.layers[1].invert is False
+
+    stack.layers[0].visible = False
+    window.explorer.paste_button.click()
+    second = window.document.stacks[2]
+    assert second.layers[0].visible is True
+    assert second.name == f"{stack.name} copy 2"
+    assert (second.x_mm, second.y_mm) == (28.0, 34.0)
+    window.close()
+
+
+def test_ctrl_c_v_and_delete_act_on_the_stack(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    window.document.add_files(
+        [fixture_dir / "board-F_Cu.gbr", fixture_dir / "board-Edge_Cuts.gbr"]
+    )
+    window.explorer.list.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert len(window.document.stacks) == 2
+
+    name = window.inspector.stack_name
+    name.setFocus()
+    name.setCursorPosition(0)
+    qapp.processEvents()
+    QTest.keyClick(name, Qt.Key.Key_Delete)
+    assert len(window.document.stacks) == 2
+
+    window.explorer.list.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_Delete)
+    qapp.processEvents()
+    assert len(window.document.stacks) == 1
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_Delete)
+    qapp.processEvents()
+    assert window.document.stacks == []
+    window.close()

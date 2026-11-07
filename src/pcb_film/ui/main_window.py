@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -53,11 +53,37 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(splitter)
 
         self._build_toolbar()
+        self._build_stack_shortcuts()
         self.explorer.add_files_requested.connect(self._add_files)
         self.explorer.new_stack_requested.connect(self._new_stack)
         self.explorer.remove_requested.connect(self.document.remove_selected_layer)
 
         self._sync_paper_controls()
+
+    def _build_stack_shortcuts(self) -> None:
+        # Window shortcuts lose to a text field, so a name box still copies its own text.
+        copy_keys = QShortcut(QKeySequence.StandardKey.Copy, self)
+        paste_keys = QShortcut(QKeySequence.StandardKey.Paste, self)
+        delete_keys = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
+        undo_keys = QShortcut(QKeySequence.StandardKey.Undo, self)
+        # Redo is Ctrl+Y and Ctrl+Shift+Z. A second shortcut for the same chord never fires.
+        redo_keys = QShortcut(QKeySequence.StandardKey.Redo, self)
+        for shortcut in (copy_keys, paste_keys, delete_keys, undo_keys, redo_keys):
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        copy_keys.activated.connect(self.document.copy_selected_stack)
+        paste_keys.activated.connect(self.document.paste_stack)
+        delete_keys.activated.connect(self.document.remove_selected_stack)
+        undo_keys.activated.connect(self._undo)
+        redo_keys.activated.connect(self._redo)
+        self._stack_shortcuts = (copy_keys, paste_keys, delete_keys, undo_keys, redo_keys)
+
+    def _undo(self) -> None:
+        if self.document.undo():
+            self._sync_paper_controls()
+
+    def _redo(self) -> None:
+        if self.document.redo():
+            self._sync_paper_controls()
 
     def _build_toolbar(self) -> None:
         bar = QToolBar("Main")
@@ -125,6 +151,7 @@ class MainWindow(QMainWindow):
         self.landscape_check.blockSignals(False)
 
     def _on_preset_changed(self, name: str) -> None:
+        self.document.remember()
         if name == "Custom":
             self.document.page.set_custom(self.width_spin.value(), self.height_spin.value())
         else:
@@ -136,10 +163,12 @@ class MainWindow(QMainWindow):
     def _on_custom_size(self) -> None:
         if self.document.page.preset != "Custom":
             return
+        self.document.remember(coalesce_placement=True)
         self.document.page.set_custom(self.width_spin.value(), self.height_spin.value())
         self.document.notify_changed()
 
     def _on_landscape(self, checked: bool) -> None:
+        self.document.remember()
         self.document.page.landscape = checked
         if self.document.page.preset != "Custom":
             self.document.page.apply_preset(self.document.page.preset)

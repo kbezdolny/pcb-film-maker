@@ -80,6 +80,7 @@ class PaperCanvas(QWidget):
         self._fitted = True
         self._pan = QPointF(24.0, 24.0)
         self._drag_stack: BoardStack | None = None
+        self._drag_noted = False
         self._drag_origin = QPoint()
         self._drag_start = QPointF()
         self._panning = False
@@ -92,6 +93,7 @@ class PaperCanvas(QWidget):
         self._refine.setSingleShot(True)
         self._refine.timeout.connect(self._refine_timeout)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumSize(360, 360)
         # paintEvent fills every pixel itself.
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
@@ -307,6 +309,7 @@ class PaperCanvas(QWidget):
         self._drag_stack = hit
         self._drag_origin = event.position().toPoint()
         self._drag_start = QPointF(hit.x_mm, hit.y_mm)
+        self._drag_noted = False
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._panning:
@@ -316,6 +319,9 @@ class PaperCanvas(QWidget):
             return
         if self._drag_stack is None:
             return
+        if not self._drag_noted:
+            self.document.remember(coalesce_placement=True)
+            self._drag_noted = True
         scale = self._life_pixels_per_mm() * self._zoom
         delta = event.position().toPoint() - self._drag_origin
         self._drag_stack.x_mm = self._drag_start.x() + delta.x() / scale
