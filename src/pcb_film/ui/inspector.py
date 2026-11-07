@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDoubleSpinBox,
@@ -8,9 +9,51 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
+
+_BREAK_AFTER = frozenset("\\/_-.")
+
+
+def _with_wrap_points(text: str) -> str:
+    """Let a path wrap. Qt only breaks on whitespace, so a path is one long word."""
+    pieces: list[str] = []
+    run = 0
+    for char in text:
+        pieces.append(char)
+        run += 1
+        if char in _BREAK_AFTER or run >= 24:
+            pieces.append("\u200b")
+            run = 0
+    return "".join(pieces)
+
+
+class WrappingLabel(QLabel):
+    """Shows a long path wrapped, without widening the window to fit it."""
+
+    def __init__(self, text: str = "—") -> None:
+        super().__init__(text)
+        self._plain = text
+        self.setWordWrap(True)
+        self.setMinimumWidth(0)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def setPlainText(self, text: str) -> None:
+        self._plain = text
+        self.setToolTip(text)
+        self.setText(_with_wrap_points(text))
+
+    def plainText(self) -> str:
+        return self._plain
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, self.fontMetrics().lineSpacing())
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(160, self.fontMetrics().lineSpacing())
 
 from pcb_film.document import FilmDocument
 
@@ -26,11 +69,9 @@ class Inspector(QWidget):
 
         file_box = QGroupBox("File post-processing")
         file_form = QFormLayout(file_box)
-        self.file_name = QLabel("—")
-        self.file_name.setWordWrap(True)
+        self.file_name = WrappingLabel("—")
         self.file_role = QLabel("—")
-        self.file_path = QLabel("—")
-        self.file_path.setWordWrap(True)
+        self.file_path = WrappingLabel("Select an imported file.")
         self.visible_check = QCheckBox("Visible")
         self.invert_check = QCheckBox("Invert black / white")
         self.visible_check.toggled.connect(self._apply_file)
@@ -100,17 +141,17 @@ class Inspector(QWidget):
         layer = self.document.selected_layer()
         stack = self.document.selected_stack()
         if layer is None:
-            self.file_name.setText("—")
+            self.file_name.setPlainText("—")
             self.file_role.setText("—")
-            self.file_path.setText("Select an imported file.")
+            self.file_path.setPlainText("Select an imported file.")
             self.visible_check.setChecked(False)
             self.invert_check.setChecked(False)
             self.visible_check.setEnabled(False)
             self.invert_check.setEnabled(False)
         else:
-            self.file_name.setText(layer.name)
+            self.file_name.setPlainText(layer.name)
             self.file_role.setText(layer.role.value)
-            self.file_path.setText(str(layer.path))
+            self.file_path.setPlainText(str(layer.path))
             self.visible_check.setChecked(layer.visible)
             self.invert_check.setChecked(layer.invert)
             self.visible_check.setEnabled(True)

@@ -19,7 +19,7 @@ def test_main_window_selection_sync(qapp, fixture_dir: Path) -> None:
     copper = doc.stacks[0].layers[0]
     edge = doc.stacks[0].layers[1]
     doc.select(doc.stacks[0].id, edge.id)
-    assert window.inspector.file_name.text() == edge.name
+    assert window.inspector.file_name.plainText() == edge.name
     assert window.canvas.document.selected_layer_id == edge.id
 
     copper.invert = True
@@ -33,4 +33,24 @@ def test_main_window_selection_sync(qapp, fixture_dir: Path) -> None:
             found_copper = True
             assert item.data(ROLE_STACK) == doc.stacks[0].id
     assert found_copper
+    window.close()
+
+
+def test_long_path_does_not_widen_the_window(qapp, fixture_dir: Path, tmp_path: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    before = window.minimumSizeHint().width()
+
+    folder = tmp_path / ("folder_" + "x" * 60)
+    folder.mkdir()
+    source = folder / ("board_" + "y" * 80 + ".gbr")
+    source.write_bytes((fixture_dir / "board-F_Cu.gbr").read_bytes())
+    window.document.add_files([source])
+    qapp.processEvents()
+    window.updateGeometry()
+
+    assert window.minimumSizeHint().width() <= before + 8
+    assert window.inspector.file_path.plainText() == str(source)
+    assert window.inspector.file_path.toolTip() == str(source)
     window.close()
