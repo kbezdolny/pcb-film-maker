@@ -14,6 +14,17 @@ def test_letter_landscape() -> None:
     assert page.size_mm() == (height, width)
 
 
+def test_a6_legal_and_tabloid() -> None:
+    assert list(PAPER_PRESETS) == ["A6", "A5", "A4", "A3", "Letter", "Legal", "Tabloid"]
+    assert PAPER_PRESETS["A6"] == (105.0, 148.0)
+    assert PAPER_PRESETS["Legal"] == (215.9, 355.6)
+    assert PAPER_PRESETS["Tabloid"] == (279.4, 431.8)
+    page = FilmPage()
+    page.landscape = True
+    page.apply_preset("Tabloid")
+    assert page.size_mm() == (431.8, 279.4)
+
+
 def test_custom_mm() -> None:
     page = FilmPage()
     page.set_custom(100.0, 80.0)

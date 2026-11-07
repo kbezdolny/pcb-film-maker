@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Portrait millimetres. Landscape swaps the two sides.
+# Tabloid turned on its side is Ledger: the same 11 × 17 in sheet.
 PAPER_PRESETS: dict[str, tuple[float, float]] = {
+    "A6": (105.0, 148.0),
     "A5": (148.0, 210.0),
     "A4": (210.0, 297.0),
     "A3": (297.0, 420.0),
     "Letter": (215.9, 279.4),
+    "Legal": (215.9, 355.6),
+    "Tabloid": (279.4, 431.8),
 }
 
 DEFAULT_PRESET = "A4"

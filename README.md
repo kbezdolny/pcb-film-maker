@@ -2,7 +2,7 @@
 
 Desktop app that turns KiCad Gerbers (copper, mask, silk, Edge.Cuts, drills) into a **1:1 millimetre** UV film: preview, print, and PDF in one window.
 
-Scale is never “fit to page”. Paper can be A5 / A4 / A3 / Letter or a custom size in mm.
+Scale is never “fit to page”. Paper can be A6 / A5 / A4 / A3 / Letter / Legal / Tabloid or a custom size in mm. Tabloid with Landscape is the Ledger sheet.
 
 ## Run
 
