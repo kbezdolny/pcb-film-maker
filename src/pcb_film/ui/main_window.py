@@ -64,17 +64,22 @@ class MainWindow(QMainWindow):
         copy_keys = QShortcut(QKeySequence.StandardKey.Copy, self)
         paste_keys = QShortcut(QKeySequence.StandardKey.Paste, self)
         delete_keys = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
+        select_all_keys = QShortcut(QKeySequence.StandardKey.SelectAll, self)
+        clear_keys = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         undo_keys = QShortcut(QKeySequence.StandardKey.Undo, self)
         # Redo is Ctrl+Y and Ctrl+Shift+Z. A second shortcut for the same chord never fires.
         redo_keys = QShortcut(QKeySequence.StandardKey.Redo, self)
-        for shortcut in (copy_keys, paste_keys, delete_keys, undo_keys, redo_keys):
+        shortcuts = (copy_keys, paste_keys, delete_keys, select_all_keys, clear_keys, undo_keys, redo_keys)
+        for shortcut in shortcuts:
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         copy_keys.activated.connect(self.document.copy_selected_stack)
         paste_keys.activated.connect(self.document.paste_stack)
         delete_keys.activated.connect(self.document.remove_selected_stack)
+        select_all_keys.activated.connect(self.document.select_all_stacks)
+        clear_keys.activated.connect(lambda: self.document.select(None, None))
         undo_keys.activated.connect(self._undo)
         redo_keys.activated.connect(self._redo)
-        self._stack_shortcuts = (copy_keys, paste_keys, delete_keys, undo_keys, redo_keys)
+        self._stack_shortcuts = shortcuts
 
     def _undo(self) -> None:
         if self.document.undo():

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -181,6 +181,17 @@ def stack_contains_page_point(stack: BoardStack, point: QPointF, slop_mm: float 
         if math.hypot(dx, dy) <= slop_mm:
             return True
     return False
+
+
+def stack_intersects_page_rect(stack: BoardStack, rect: QRectF) -> bool:
+    """True when the stack's placed outline meets the page rectangle, including containment."""
+    if rect.isEmpty():
+        return False
+    outline = QPainterPath()
+    outline.addPolygon(stack_page_polygon(stack))
+    region = QPainterPath()
+    region.addRect(rect)
+    return outline.intersects(region)
 
 
 def paint_layer(
@@ -384,15 +395,17 @@ def _draw_stack_name(painter: QPainter, name: str, width: float, *, above_mm: fl
     painter.restore()
 
 
-def paint_selection(painter: QPainter, stack: BoardStack) -> None:
+def paint_selection(painter: QPainter, stack: BoardStack, *, primary: bool = False) -> None:
     polygon = stack_page_polygon(stack)
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     pen = QPen(STACK_HIGHLIGHT)
     # A millimetre width grows with the view zoom. A cosmetic pen stays one pixel.
     pen.setCosmetic(True)
-    pen.setWidthF(1.0)
-    pen.setStyle(Qt.PenStyle.DashLine)
+    pen.setWidthF(1.5 if primary else 1.0)
+    # One stack keeps the dashed outline. In a group the primary is solid so the
+    # inspector's stack is the one you can pick out.
+    pen.setStyle(Qt.PenStyle.SolidLine if primary else Qt.PenStyle.DashLine)
     painter.setPen(pen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.drawPolygon(polygon)
@@ -404,6 +417,7 @@ def paint_paper(
     document: FilmDocument,
     *,
     highlight_id: str | None,
+    highlight_ids: Sequence[str] | None = None,
     paint_artwork: Callable[[QPainter, BoardStack], None] = paint_stack_artwork,
 ) -> None:
     width, height = document.page.size_mm()
@@ -420,10 +434,12 @@ def paint_paper(
             continue
         paint_artwork(painter, stack)
         paint_stack_overlays(painter, stack)
-    if highlight_id:
-        selected = document.stack_by_id(highlight_id)
+    ids = list(highlight_ids) if highlight_ids is not None else ([highlight_id] if highlight_id else [])
+    grouped = len(ids) > 1
+    for stack_id in ids:
+        selected = document.stack_by_id(stack_id)
         if selected is not None:
-            paint_selection(painter, selected)
+            paint_selection(painter, selected, primary=grouped and stack_id == highlight_id)
 
 
 def paint_document(
@@ -432,11 +448,18 @@ def paint_document(
     *,
     highlight_id: str | None,
     include_backdrop: bool = False,
+    highlight_ids: Sequence[str] | None = None,
     paint_artwork: Callable[[QPainter, BoardStack], None] = paint_stack_artwork,
 ) -> None:
     if include_backdrop:
         painter.fillRect(painter.viewport(), PAGE_BACKDROP)
     painter.save()
     painter.setClipRect(QRectF(0.0, 0.0, document.page.width_mm, document.page.height_mm))
-    paint_paper(painter, document, highlight_id=highlight_id, paint_artwork=paint_artwork)
+    paint_paper(
+        painter,
+        document,
+        highlight_id=highlight_id,
+        highlight_ids=highlight_ids,
+        paint_artwork=paint_artwork,
+    )
     painter.restore()

@@ -1,17 +1,20 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QDragEnterEvent,
     QDragLeaveEvent,
     QDragMoveEvent,
     QDropEvent,
+    QMouseEvent,
     QPainter,
     QPen,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -27,12 +30,15 @@ from pcb_film.stack import BoardStack
 
 ROLE_STACK = Qt.ItemDataRole.UserRole
 ROLE_LAYER = Qt.ItemDataRole.UserRole + 1
+# Same blue as the paper outline, at 10% opacity, so the list only hints at the selection.
+_GROUP_BACKGROUND = QBrush(QColor(30, 120, 220, 26))
 
 
 class LayerList(QListWidget):
     """Drag a file within its stack. A line shows the gap it will land in."""
 
     layer_moved = Signal(str, int)
+    multi_clicked = Signal(QListWidgetItem, int)
     _LINE = QColor(30, 120, 220)
 
     def __init__(self) -> None:
@@ -47,6 +53,43 @@ class LayerList(QListWidget):
         self._drop_gap: int | None = None
         self._drop_line_y: int | None = None
         self._drop_layer_id: str | None = None
+        self._handled_press = 0
+
+    def viewportEvent(self, event: QEvent) -> bool:  # noqa: N802
+        if isinstance(event, QMouseEvent) and event.type() == QEvent.Type.MouseButtonRelease:
+            self._handled_press = 0
+        if event.type() == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
+            if self._modified_press(event):
+                return True
+        return super().viewportEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        # Clicks arrive here. A modified click is also offered to viewportEvent,
+        # so the same event must not toggle twice.
+        if self._modified_press(event):
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._handled_press = 0
+        super().mouseReleaseEvent(event)
+
+    def _modified_press(self, event: QMouseEvent) -> bool:
+        if self._handled_press == id(event):
+            return True
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        modifiers = event.modifiers()
+        if not (modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)):
+            return False
+        item = self.itemAt(event.position().toPoint())
+        if item is None or not (item.flags() & Qt.ItemFlag.ItemIsSelectable):
+            return False
+        self._handled_press = id(event)
+        self.setFocus()
+        self.multi_clicked.emit(item, int(modifiers.value))
+        return True
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
         if event.source() is self:
@@ -155,11 +198,19 @@ class FileExplorer(QWidget):
         layout.addWidget(self.new_stack_button)
 
         self.list = LayerList()
+        # The current row uses the same 10% wash. The style's own highlight is a solid bar.
+        self.list.setStyleSheet(
+            "QListWidget::item:selected, QListWidget::item:selected:!active {"
+            " background-color: rgba(30, 120, 220, 26);"
+            " color: palette(text);"
+            "}"
+        )
         # The scroll area takes the viewport's right-click, so the menu policy
         # has to sit on the list itself or the click never opens a menu.
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._open_menu)
         self.list.currentItemChanged.connect(self._on_current_changed)
+        self.list.multi_clicked.connect(self._on_multi_clicked)
         self.list.layer_moved.connect(self._on_layer_moved)
         layout.addWidget(self.list, 1)
 
@@ -216,10 +267,8 @@ class FileExplorer(QWidget):
             if noted:
                 self.document.discard_checkpoint()
             return
-        self.document.selected_stack_id = stack.id
-        self.document.selected_layer_id = layer_id
+        self.document.focus_stack(stack.id, layer_id)
         self.document.notify_structure()
-        self.document.selection_changed.emit()
 
     def _open_menu(self, pos) -> None:  # noqa: ANN001
         item = self.list.itemAt(pos)
@@ -238,15 +287,21 @@ class FileExplorer(QWidget):
         return menu
 
     def _select_item(self, item: QListWidgetItem) -> None:
-        if item.flags() & Qt.ItemFlag.ItemIsSelectable:
-            self.list.setCurrentItem(item)
-        self.document.select(item.data(ROLE_STACK), item.data(ROLE_LAYER))
+        stack_id = item.data(ROLE_STACK)
+        layer_id = item.data(ROLE_LAYER)
+        # Right-clicking one of the selected stacks keeps the group, so remove
+        # and copy apply to every stack in it.
+        if stack_id in self.document.selected_stack_ids:
+            self.document.focus_stack(stack_id, layer_id)
+        else:
+            self.document.select(stack_id, layer_id)
 
     def _stack_menu(self, menu: QMenu) -> None:
         self._visible_action(menu, self._selected_stack_visible(), self._set_stack_visible)
         add_file = menu.addAction("Add file")
         add_file.triggered.connect(self.add_files_requested.emit)
-        remove = menu.addAction("Remove stack")
+        count = len(self.document.selected_stacks())
+        remove = menu.addAction("Remove stacks" if count > 1 else "Remove stack")
         remove.triggered.connect(self.document.remove_selected_stack)
         menu.addSeparator()
         self._clipboard_actions(
@@ -291,19 +346,20 @@ class FileExplorer(QWidget):
         action.triggered.connect(apply)
 
     def _selected_stack_visible(self) -> bool:
-        stack = self.document.selected_stack()
-        return stack is None or stack.visible
+        stacks = self.document.selected_stacks()
+        return bool(stacks) and all(stack.visible for stack in stacks)
 
     def _selected_layer_visible(self) -> bool:
         layer = self.document.selected_layer()
         return layer is None or layer.visible
 
     def _set_stack_visible(self, checked: bool) -> None:
-        stack = self.document.selected_stack()
-        if stack is None or stack.visible == checked:
+        stacks = self.document.selected_stacks()
+        if not stacks or all(stack.visible == checked for stack in stacks):
             return
         self.document.remember()
-        stack.visible = checked
+        for stack in stacks:
+            stack.visible = checked
         self.document.notify_structure()
 
     def _set_layer_visible(self, checked: bool) -> None:
@@ -325,26 +381,56 @@ class FileExplorer(QWidget):
 
     def _sync_selection(self) -> None:
         self._refreshing = True
+        chosen_ids = set(self.document.selected_stack_ids)
         target_stack = self.document.selected_stack_id
         target_layer = self.document.selected_layer_id
         chosen: QListWidgetItem | None = None
         for row in range(self.list.count()):
             item = self.list.item(row)
-            if item.data(ROLE_STACK) != target_stack:
+            stack_id = item.data(ROLE_STACK)
+            if stack_id in chosen_ids:
+                item.setBackground(_GROUP_BACKGROUND)
+            else:
+                item.setData(Qt.ItemDataRole.BackgroundRole, None)
+            if stack_id != target_stack:
                 continue
             if target_layer and item.data(ROLE_LAYER) == target_layer:
                 chosen = item
-                break
-            if target_layer is None and item.data(ROLE_LAYER) is None:
+            elif target_layer is None and item.data(ROLE_LAYER) is None and chosen is None:
                 chosen = item
-                break
         if chosen is not None:
             self.list.setCurrentItem(chosen)
+        elif not chosen_ids:
+            self.list.setCurrentItem(None)
         self._refreshing = False
+
+    def _on_multi_clicked(self, item: QListWidgetItem, modifiers: int) -> None:
+        stack_id = item.data(ROLE_STACK)
+        if not stack_id:
+            return
+        layer_id = item.data(ROLE_LAYER)
+        flags = Qt.KeyboardModifier(modifiers)
+        if flags & Qt.KeyboardModifier.ShiftModifier:
+            self.document.extend_selection_to(
+                stack_id,
+                layer_id,
+                additive=bool(flags & Qt.KeyboardModifier.ControlModifier),
+            )
+            return
+        if flags & Qt.KeyboardModifier.ControlModifier:
+            self.document.toggle_stack(stack_id, layer_id)
 
     def _on_current_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         if self._refreshing or current is None:
             return
         stack_id = current.data(ROLE_STACK)
         layer_id = current.data(ROLE_LAYER)
+        modifiers = QApplication.keyboardModifiers()
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            self.document.extend_selection_to(
+                stack_id,
+                layer_id,
+                additive=bool(modifiers & Qt.KeyboardModifier.ControlModifier),
+            )
+            return
         self.document.select(stack_id, layer_id)

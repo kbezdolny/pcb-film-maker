@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPolygonF, QTransform, QWheelEvent
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPolygonF, QTransform, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
 from pcb_film.document import FilmDocument
 from pcb_film.render import (
     PAGE_BACKDROP,
+    STACK_HIGHLIGHT,
     paint_document,
     paint_stack_artwork,
     rasterize_stack_artwork,
     stack_artwork_signature,
     stack_contains_page_point,
+    stack_intersects_page_rect,
     stack_page_transform,
 )
 from pcb_film.stack import BoardStack
@@ -24,6 +26,8 @@ _SHARP = 0.98
 # The wheel can go out to 20% and in to 3000% of that, whatever the paper size.
 ZOOM_MIN = 0.2
 ZOOM_MAX = 30.0
+# A smaller move is a click. Past this, a drag moves the stacks or draws a box.
+_CLICK_SLOP_PX = 4
 
 
 class _Raster:
@@ -79,10 +83,20 @@ class PaperCanvas(QWidget):
         # Until the wheel is used, the sheet is fitted in the window.
         self._fitted = True
         self._pan = QPointF(24.0, 24.0)
-        self._drag_stack: BoardStack | None = None
+        self._drag_armed = False
         self._drag_noted = False
         self._drag_origin = QPoint()
-        self._drag_start = QPointF()
+        self._drag_starts: dict[str, QPointF] = {}
+        self._press_stack: BoardStack | None = None
+        # A click on one of several selected stacks selects only that one,
+        # unless the pointer actually moves, in which case the group moves.
+        self._collapse_on_release = False
+        self._marquee = False
+        self._marquee_moved = False
+        self._marquee_additive = False
+        self._marquee_origin = QPointF()
+        self._marquee_current = QPointF()
+        self._marquee_base: list[str] = []
         self._panning = False
         self._pan_origin = QPoint()
         self._pan_start = QPointF()
@@ -273,9 +287,11 @@ class PaperCanvas(QWidget):
             painter,
             self.document,
             highlight_id=self.document.selected_stack_id,
+            highlight_ids=self.document.selected_stack_ids,
             include_backdrop=False,
             paint_artwork=self._paint_cached_artwork,
         )
+        self._paint_marquee(painter)
         painter.end()
         self._rebuild = False
 
@@ -301,15 +317,34 @@ class PaperCanvas(QWidget):
             return
         mm = self.mm_from_widget(event.position().toPoint())
         hit = self._hit_stack(mm)
+        ctrl, shift = self._click_modifiers(event)
         if hit is None:
-            self.document.select(None, None)
+            self._begin_marquee(mm, event.position().toPoint(), additive=ctrl or shift)
             return
-        self.document.select(hit.id, hit.layers[0].id if hit.layers else None)
+        self._marquee = False
+        layer_id = hit.layers[0].id if hit.layers else None
+        if ctrl:
+            self.document.toggle_stack(hit.id, layer_id)
+            if hit.id not in self.document.selected_stack_ids:
+                self._drag_armed = False
+                self._collapse_on_release = False
+                self._press_stack = None
+                return
+            self.stack_picked.emit(hit.id)
+            self._arm_move(hit, event.position().toPoint(), collapse=False)
+            return
+        if shift:
+            self.document.add_stack_to_selection(hit.id, layer_id)
+            self.stack_picked.emit(hit.id)
+            self._arm_move(hit, event.position().toPoint(), collapse=False)
+            return
+        grouped = hit.id in self.document.selected_stack_ids and len(self.document.selected_stack_ids) > 1
+        if grouped:
+            self._arm_move(hit, event.position().toPoint(), collapse=True)
+            return
+        self.document.select(hit.id, layer_id)
         self.stack_picked.emit(hit.id)
-        self._drag_stack = hit
-        self._drag_origin = event.position().toPoint()
-        self._drag_start = QPointF(hit.x_mm, hit.y_mm)
-        self._drag_noted = False
+        self._arm_move(hit, event.position().toPoint(), collapse=False)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._panning:
@@ -317,23 +352,116 @@ class PaperCanvas(QWidget):
             self._pan = self._pan_start + QPointF(delta)
             self.update()
             return
-        if self._drag_stack is None:
+        if self._marquee:
+            self._marquee_current = self.mm_from_widget(event.position().toPoint())
+            moved = (event.position().toPoint() - self._drag_origin).manhattanLength() >= _CLICK_SLOP_PX
+            if moved:
+                self._marquee_moved = True
+                self._apply_marquee(keep_anchor=True)
+            self.update()
+            return
+        if not self._drag_armed:
+            return
+        delta_px = event.position().toPoint() - self._drag_origin
+        if not self._drag_noted and delta_px.manhattanLength() < _CLICK_SLOP_PX:
             return
         if not self._drag_noted:
             self.document.remember(coalesce_placement=True)
             self._drag_noted = True
+            self._collapse_on_release = False
         scale = self._life_pixels_per_mm() * self._zoom
-        delta = event.position().toPoint() - self._drag_origin
-        self._drag_stack.x_mm = self._drag_start.x() + delta.x() / scale
-        self._drag_stack.y_mm = self._drag_start.y() + delta.y() / scale
+        dx = delta_px.x() / scale
+        dy = delta_px.y() / scale
+        for stack in self.document.stacks:
+            start = self._drag_starts.get(stack.id)
+            if start is None:
+                continue
+            stack.x_mm = start.x() + dx
+            stack.y_mm = start.y() + dy
         self.document.notify_changed()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        del event
-        self._drag_stack = None
-        if self._panning:
+        if event.button() == Qt.MouseButton.MiddleButton:
             self._panning = False
             self.unsetCursor()
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._marquee:
+            if self._marquee_moved:
+                self._apply_marquee(keep_anchor=self._marquee_additive)
+            elif not self._marquee_additive:
+                self.document.select(None, None)
+            self._marquee = False
+            self._marquee_moved = False
+            self.update()
+        elif self._collapse_on_release and not self._drag_noted and self._press_stack is not None:
+            hit = self._press_stack
+            layer_id = hit.layers[0].id if hit.layers else None
+            self.document.select(hit.id, layer_id)
+            self.stack_picked.emit(hit.id)
+        self._drag_armed = False
+        self._press_stack = None
+        self._collapse_on_release = False
+        self._drag_starts = {}
+
+    def _click_modifiers(self, event: QMouseEvent) -> tuple[bool, bool]:
+        flags = event.modifiers()
+        return (
+            bool(flags & Qt.KeyboardModifier.ControlModifier),
+            bool(flags & Qt.KeyboardModifier.ShiftModifier),
+        )
+
+    def _arm_move(self, stack: BoardStack, pos: QPoint, *, collapse: bool) -> None:
+        self._drag_armed = True
+        self._drag_noted = False
+        self._drag_origin = pos
+        self._press_stack = stack
+        self._collapse_on_release = collapse
+        self._drag_starts = {
+            item.id: QPointF(item.x_mm, item.y_mm) for item in self.document.selected_stacks()
+        }
+
+    def _begin_marquee(self, origin_mm: QPointF, pos: QPoint, *, additive: bool) -> None:
+        self._drag_armed = False
+        self._marquee = True
+        self._marquee_moved = False
+        self._marquee_additive = additive
+        self._marquee_origin = origin_mm
+        self._marquee_current = origin_mm
+        self._drag_origin = pos
+        self._marquee_base = list(self.document.selected_stack_ids) if additive else []
+
+    def _apply_marquee(self, *, keep_anchor: bool) -> None:
+        rect = QRectF(self._marquee_origin, self._marquee_current).normalized()
+        # Hidden stacks stay off the sheet, so a box should not scoop them up.
+        hits = [
+            stack.id
+            for stack in self.document.stacks
+            if stack.visible and stack_intersects_page_rect(stack, rect)
+        ]
+        if self._marquee_additive:
+            ids = list(dict.fromkeys([*self._marquee_base, *hits]))
+        else:
+            ids = hits
+        primary = hits[-1] if hits else (ids[-1] if ids else None)
+        layer = self.document.selected_layer_id if primary == self.document.selected_stack_id else None
+        self.document.select_stacks(ids, primary_id=primary, layer_id=layer, keep_anchor=keep_anchor)
+
+    def _paint_marquee(self, painter: QPainter) -> None:
+        if not self._marquee or not self._marquee_moved:
+            return
+        rect = QRectF(self._marquee_origin, self._marquee_current).normalized()
+        painter.save()
+        pen = QPen(STACK_HIGHLIGHT)
+        pen.setCosmetic(True)
+        pen.setWidthF(1.0)
+        fill = QColor(STACK_HIGHLIGHT)
+        fill.setAlpha(36)
+        painter.setPen(pen)
+        painter.setBrush(fill)
+        painter.drawRect(rect)
+        painter.restore()
 
     def _hit_stack(self, mm: QPointF) -> BoardStack | None:
         for stack in reversed(self.document.stacks):

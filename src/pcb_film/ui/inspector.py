@@ -57,6 +57,7 @@ class WrappingLabel(QLabel):
         return QSize(160, self.fontMetrics().lineSpacing())
 
 from pcb_film.document import FilmDocument
+from pcb_film.stack import BoardStack
 
 
 class Inspector(QWidget):
@@ -84,14 +85,21 @@ class Inspector(QWidget):
         file_form.addRow(self.invert_check)
         layout.addWidget(file_box)
 
-        place_box = QGroupBox("Stack placement")
-        place_form = QFormLayout(place_box)
+        self.place_box = QGroupBox("Stack placement")
+        place_form = QFormLayout(self.place_box)
+        self.group_hint = QLabel(
+            "X, Y, and rotation shift every selected stack by the same amount. "
+            "Switches apply to all of them. The name is this stack."
+        )
+        self.group_hint.setWordWrap(True)
+        self.group_hint.hide()
+        place_form.addRow(self.group_hint)
         self.stack_name = QLineEdit()
         self.stack_name.editingFinished.connect(self._apply_stack)
         self.show_name_check = QCheckBox("Show name on film")
-        self.show_name_check.toggled.connect(self._apply_stack)
+        self.show_name_check.stateChanged.connect(self._apply_stack)
         self.stack_visible_check = QCheckBox("Visible")
-        self.stack_visible_check.toggled.connect(self._apply_stack)
+        self.stack_visible_check.stateChanged.connect(self._apply_stack)
         self.x_spin = self._mm_spin()
         self.y_spin = self._mm_spin()
         self.rot_spin = QDoubleSpinBox()
@@ -109,10 +117,10 @@ class Inspector(QWidget):
         self.frame_width_spin.setSingleStep(0.05)
         self.frame_width_spin.setSuffix(" mm")
         self.marks_check = QCheckBox("Crop marks")
-        self.mirror_check.toggled.connect(self._apply_stack)
-        self.frame_check.toggled.connect(self._apply_stack)
+        self.mirror_check.stateChanged.connect(self._apply_stack)
+        self.frame_check.stateChanged.connect(self._apply_stack)
         self.frame_width_spin.valueChanged.connect(self._apply_stack)
-        self.marks_check.toggled.connect(self._apply_stack)
+        self.marks_check.stateChanged.connect(self._apply_stack)
         frame_row = QHBoxLayout()
         frame_row.addWidget(self.frame_check)
         frame_row.addWidget(self.frame_width_spin, 1)
@@ -125,7 +133,7 @@ class Inspector(QWidget):
         place_form.addRow(self.mirror_check)
         place_form.addRow(frame_row)
         place_form.addRow(self.marks_check)
-        layout.addWidget(place_box)
+        layout.addWidget(self.place_box)
         layout.addStretch(1)
 
         self.document.changed.connect(self.refresh)
@@ -161,6 +169,7 @@ class Inspector(QWidget):
             self.visible_check.setEnabled(True)
             self.invert_check.setEnabled(True)
 
+        stacks = self.document.selected_stacks()
         enabled = stack is not None
         for widget in (
             self.stack_name,
@@ -174,24 +183,39 @@ class Inspector(QWidget):
             self.marks_check,
         ):
             widget.setEnabled(enabled)
+        several = len(stacks) > 1
+        self.place_box.setTitle(f"Stack placement ({len(stacks)})" if several else "Stack placement")
+        self.group_hint.setVisible(several)
         if stack is None:
             self.stack_name.clear()
-            self.stack_visible_check.setChecked(False)
-            self.show_name_check.setChecked(False)
+            self._show_flag(self.stack_visible_check, [])
+            self._show_flag(self.show_name_check, [])
+            self._show_flag(self.mirror_check, [])
+            self._show_flag(self.frame_check, [])
+            self._show_flag(self.marks_check, [])
             self.frame_width_spin.setEnabled(False)
         else:
             self.stack_name.setText(stack.name)
-            self.stack_visible_check.setChecked(stack.visible)
-            self.show_name_check.setChecked(stack.show_name)
+            self._show_flag(self.stack_visible_check, [item.visible for item in stacks])
+            self._show_flag(self.show_name_check, [item.show_name for item in stacks])
             self.x_spin.setValue(stack.x_mm)
             self.y_spin.setValue(stack.y_mm)
             self.rot_spin.setValue(stack.rotation_deg)
-            self.mirror_check.setChecked(stack.mirror)
-            self.frame_check.setChecked(stack.show_frame)
+            self._show_flag(self.mirror_check, [item.mirror for item in stacks])
+            self._show_flag(self.frame_check, [item.show_frame for item in stacks])
             self.frame_width_spin.setValue(stack.frame_width_mm)
             self.frame_width_spin.setEnabled(stack.show_frame)
-            self.marks_check.setChecked(stack.show_crop_marks)
+            self._show_flag(self.marks_check, [item.show_crop_marks for item in stacks])
         self._updating = False
+
+    def _show_flag(self, box: QCheckBox, flags: list[bool]) -> None:
+        mixed = len(flags) > 1 and any(flags) and not all(flags)
+        if mixed:
+            box.setTristate(True)
+            box.setCheckState(Qt.CheckState.PartiallyChecked)
+            return
+        box.setTristate(False)
+        box.setChecked(bool(flags) and all(flags))
 
     def _apply_file(self) -> None:
         if self._updating:
@@ -207,22 +231,51 @@ class Inspector(QWidget):
     def _apply_stack(self) -> None:
         if self._updating:
             return
-        stack = self.document.selected_stack()
-        if stack is None:
+        stacks = self.document.selected_stacks()
+        primary = self.document.selected_stack()
+        if primary is None or not stacks:
             return
         sender = self.sender()
         self.document.remember(coalesce_placement=isinstance(sender, QAbstractSpinBox))
-        stack.name = self.stack_name.text().strip() or stack.name
-        stack.visible = self.stack_visible_check.isChecked()
-        stack.show_name = self.show_name_check.isChecked()
-        stack.x_mm = self.x_spin.value()
-        stack.y_mm = self.y_spin.value()
-        stack.rotation_deg = self.rot_spin.value()
-        stack.mirror = self.mirror_check.isChecked()
-        stack.show_frame = self.frame_check.isChecked()
-        stack.frame_width_mm = self.frame_width_spin.value()
-        stack.show_crop_marks = self.marks_check.isChecked()
         if sender is self.stack_name:
+            primary.name = self.stack_name.text().strip() or primary.name
             self.document.notify_structure()
-        else:
-            self.document.notify_changed()
+            return
+        if sender is self.x_spin:
+            self._shift_stacks(stacks, "x_mm", self.x_spin.value() - primary.x_mm)
+        elif sender is self.y_spin:
+            self._shift_stacks(stacks, "y_mm", self.y_spin.value() - primary.y_mm)
+        elif sender is self.rot_spin:
+            self._shift_stacks(stacks, "rotation_deg", self.rot_spin.value() - primary.rotation_deg)
+        elif sender is self.stack_visible_check:
+            for stack in stacks:
+                stack.visible = self._box_on(self.stack_visible_check)
+            self.document.notify_structure()
+            return
+        elif sender is self.show_name_check:
+            for stack in stacks:
+                stack.show_name = self._box_on(self.show_name_check)
+        elif sender is self.mirror_check:
+            for stack in stacks:
+                stack.mirror = self._box_on(self.mirror_check)
+        elif sender is self.frame_check:
+            checked = self._box_on(self.frame_check)
+            for stack in stacks:
+                stack.show_frame = checked
+        elif sender is self.frame_width_spin:
+            for stack in stacks:
+                stack.frame_width_mm = self.frame_width_spin.value()
+        elif sender is self.marks_check:
+            for stack in stacks:
+                stack.show_crop_marks = self._box_on(self.marks_check)
+        self.document.notify_changed()
+
+    def _box_on(self, box: QCheckBox) -> bool:
+        # A half-checked box reports itself checked, so the state is what a click changed.
+        return box.checkState() != Qt.CheckState.Unchecked
+
+    def _shift_stacks(self, stacks: list[BoardStack], attr: str, delta: float) -> None:
+        if delta == 0.0:
+            return
+        for stack in stacks:
+            setattr(stack, attr, getattr(stack, attr) + delta)

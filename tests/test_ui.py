@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QPointF, QTimer, Qt
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QTimer, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragMoveEvent, QDropEvent, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -423,4 +423,198 @@ def test_ctrl_c_v_and_delete_act_on_the_stack(qapp, fixture_dir: Path) -> None:
     QTest.keyClick(window.explorer.list, Qt.Key.Key_Delete)
     qapp.processEvents()
     assert window.document.stacks == []
+    window.close()
+
+
+def _three_boards(window: MainWindow, fixture_dir: Path):
+    path = fixture_dir / "board-F_Cu.gbr"
+    first = window.document.add_files([path])
+    second = window.document.add_files([path], new_stack=True)
+    third = window.document.add_files([path], new_stack=True)
+    return first, second, third
+
+
+def _page_point(canvas, x: float, y: float) -> QPoint:
+    return canvas.view_transform().map(QPointF(x, y)).toPoint()
+
+
+def _click_row(window: MainWindow, item, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
+    listing = window.explorer.list
+    QTest.mouseClick(listing.viewport(), Qt.MouseButton.LeftButton, modifiers, listing.visualItemRect(item).center())
+
+
+def test_group_copy_paste_delete_and_undo(qapp, fixture_dir: Path) -> None:
+    del qapp
+    window = MainWindow()
+    first, second, third = _three_boards(window, fixture_dir)
+    first.x_mm, first.y_mm = 12.0, 18.0
+    second.x_mm, second.y_mm = 40.0, 22.0
+    third.x_mm, third.y_mm = 70.0, 30.0
+    window.document.select_stacks([first.id, second.id], primary_id=second.id)
+
+    window.document.copy_selected_stack()
+    copies = window.document.paste_stack()
+    assert [(stack.x_mm, stack.y_mm) for stack in copies] == [(20.0, 26.0), (48.0, 30.0)]
+    assert copies[0].name == f"{first.name} copy"
+    assert set(window.document.selected_stack_ids) == {copies[0].id, copies[1].id}
+    assert window.document.selected_stack_id == copies[1].id
+
+    again = window.document.paste_stack()
+    assert [(stack.x_mm, stack.y_mm) for stack in again] == [(28.0, 34.0), (56.0, 38.0)]
+
+    window.document.select_stacks([copies[0].id, copies[1].id], primary_id=copies[1].id)
+    window.document.remove_selected_stack()
+    assert [stack.id for stack in window.document.stacks] == [first.id, second.id, third.id, again[0].id, again[1].id]
+    assert window.document.selected_stack_id == again[0].id
+    assert window.document.undo()
+    assert set(window.document.selected_stack_ids) == {copies[0].id, copies[1].id}
+    assert (copies[0].x_mm, copies[1].x_mm) == (20.0, 48.0)
+    window.close()
+
+
+def test_inspector_shifts_every_selected_stack(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    first, second, _third = _three_boards(window, fixture_dir)
+    first.x_mm, second.x_mm = 10.0, 30.0
+    first.y_mm, second.y_mm = 10.0, 12.0
+    first.rotation_deg, second.rotation_deg = 0.0, 90.0
+    first.mirror, second.mirror = False, True
+    window.document.select_stacks([first.id, second.id], primary_id=first.id)
+    qapp.processEvents()
+
+    assert window.inspector.place_box.title() == "Stack placement (2)"
+    assert window.inspector.group_hint.isVisible()
+    assert window.inspector.mirror_check.checkState() == Qt.CheckState.PartiallyChecked
+
+    window.inspector.x_spin.setValue(15.0)
+    assert (first.x_mm, second.x_mm) == (15.0, 35.0)
+    assert (first.y_mm, second.y_mm) == (10.0, 12.0)
+    window.inspector.rot_spin.setValue(10.0)
+    assert first.rotation_deg == 10.0
+    assert second.rotation_deg == 100.0
+
+    window.inspector.stack_name.setText("Front")
+    window.inspector.stack_name.editingFinished.emit()
+    assert first.name == "Front"
+    assert second.name != "Front"
+
+    window.inspector.mirror_check.click()
+    assert first.mirror is True
+    assert second.mirror is True
+    window.close()
+
+
+def test_paper_selects_boxes_and_moves_stacks(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.resize(1200, 800)
+    window.show()
+    qapp.processEvents()
+    first, second, third = _three_boards(window, fixture_dir)
+    width, height = first.size_mm()
+    first.x_mm, first.y_mm = 30.0, 40.0
+    second.x_mm, second.y_mm = 30.0 + width + 15.0, 40.0
+    third.x_mm, third.y_mm = 30.0, 40.0 + height + 30.0
+    window.document.select(None, None)
+    qapp.processEvents()
+    canvas = window.canvas
+
+    inside = _page_point(canvas, first.x_mm + 2.0, first.y_mm + 2.0)
+    assert canvas.rect().contains(inside)
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, inside)
+    assert window.document.selected_stack_ids == [first.id]
+
+    other = _page_point(canvas, second.x_mm + 2.0, second.y_mm + 2.0)
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, other)
+    assert set(window.document.selected_stack_ids) == {first.id, second.id}
+    assert window.document.selected_stack_id == second.id
+
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, inside)
+    assert window.document.selected_stack_ids == [first.id]
+
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, other)
+    assert set(window.document.selected_stack_ids) == {first.id, second.id}
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, other)
+    assert set(window.document.selected_stack_ids) == {first.id, second.id}
+
+    start = _page_point(canvas, first.x_mm + 2.0, first.y_mm + 2.0)
+    end = start + QPoint(70, 24)
+    before = [(stack.x_mm, stack.y_mm) for stack in (first, second, third)]
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+    QTest.mouseMove(canvas, end)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+    qapp.processEvents()
+    moved_x = first.x_mm - before[0][0]
+    moved_y = first.y_mm - before[0][1]
+    assert abs(moved_x) > 0.5 or abs(moved_y) > 0.5
+    assert second.x_mm - before[1][0] == moved_x
+    assert second.y_mm - before[1][1] == moved_y
+    assert (third.x_mm, third.y_mm) == before[2]
+    assert set(window.document.selected_stack_ids) == {first.id, second.id}
+    assert window.document.undo()
+    assert (first.x_mm, first.y_mm) == before[0]
+    assert (second.x_mm, second.y_mm) == before[1]
+
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _page_point(canvas, 5.0, 5.0))
+    assert window.document.selected_stack_ids == []
+
+    box_start = _page_point(canvas, 5.0, 5.0)
+    box_end = _page_point(canvas, second.x_mm + width + 5.0, first.y_mm + height + 5.0)
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, box_start)
+    QTest.mouseMove(canvas, box_end)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, box_end)
+    qapp.processEvents()
+    assert set(window.document.selected_stack_ids) == {first.id, second.id}
+
+    second.visible = False
+    window.document.notify_changed()
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, box_start)
+    QTest.mouseMove(canvas, box_end)
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, box_end)
+    qapp.processEvents()
+    assert window.document.selected_stack_ids == [first.id]
+    window.close()
+
+
+def test_list_ctrl_and_shift_select_stacks(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    first, second, third = _three_boards(window, fixture_dir)
+    qapp.processEvents()
+
+    _click_row(window, _stack_header(window, first.id), Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert set(window.document.selected_stack_ids) == {first.id, third.id}
+    assert window.document.selected_stack_id == first.id
+    tint = _stack_header(window, third.id).background().color()
+    assert (tint.red(), tint.green(), tint.blue(), tint.alpha()) == (30, 120, 220, 26)
+
+    _click_row(window, _stack_header(window, first.id), Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert window.document.selected_stack_ids == [third.id]
+
+    _click_row(window, _stack_header(window, first.id))
+    _click_row(window, _stack_header(window, third.id), Qt.KeyboardModifier.ShiftModifier)
+    qapp.processEvents()
+    assert window.document.selected_stack_ids == [first.id, second.id, third.id]
+    assert window.document.selected_stack_id == third.id
+
+    window.explorer.list.setFocus()
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert window.document.selected_stack_ids == []
+    QTest.keyClick(window.explorer.list, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert window.document.selected_stack_ids == [first.id, second.id, third.id]
+
+    name = window.inspector.stack_name
+    name.setFocus()
+    name.setText("abcd")
+    qapp.processEvents()
+    QTest.keyClick(name, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert name.selectedText() == "abcd"
+    assert window.document.selected_stack_ids == [first.id, second.id, third.id]
     window.close()
