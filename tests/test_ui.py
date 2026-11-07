@@ -10,6 +10,40 @@ from pcb_film.ui.file_explorer import ROLE_LAYER, ROLE_STACK
 from pcb_film.ui.main_window import MainWindow
 
 
+def _px_per_mm(canvas) -> float:
+    origin = canvas.view_transform().map(QPointF(0, 0))
+    unit = canvas.view_transform().map(QPointF(1, 0))
+    return abs(unit.x() - origin.x())
+
+
+def test_zoom_is_life_size_on_every_paper(qapp) -> None:
+    window = MainWindow()
+    window.resize(1100, 800)
+    window.show()
+    qapp.processEvents()
+    canvas = window.canvas
+    canvas._fitted = False
+    canvas._zoom = 1.0
+    life = canvas._life_pixels_per_mm()
+    assert abs(_px_per_mm(canvas) - life) < 1e-4
+
+    window.document.page.set_custom(80.0, 40.0)
+    window.document.notify_changed()
+    qapp.processEvents()
+    assert abs(_px_per_mm(canvas) - life) < 1e-4
+
+    canvas._zoom = 30.0
+    assert abs(_px_per_mm(canvas) / life - 30.0) < 1e-4
+    window.document.page.apply_preset("A3")
+    window.document.notify_changed()
+    qapp.processEvents()
+    assert abs(_px_per_mm(canvas) / life - 30.0) < 1e-4
+
+    canvas._set_zoom(100.0, QPointF(10, 10), QPointF(0, 0))
+    assert canvas._zoom == 30.0
+    window.close()
+
+
 def test_main_window_selection_sync(qapp, fixture_dir: Path) -> None:
     del qapp
     window = MainWindow()

@@ -20,6 +20,10 @@ from pcb_film.stack import BoardStack
 _MAX_SIDE = 4096
 _REFINE_MS = 90
 _SHARP = 0.98
+# 1.0 is life size: one millimetre on the screen is one millimetre on the sheet.
+# The wheel can go out to 20% and in to 3000% of that, whatever the paper size.
+ZOOM_MIN = 0.2
+ZOOM_MAX = 30.0
 
 
 class _Raster:
@@ -72,6 +76,8 @@ class PaperCanvas(QWidget):
         super().__init__(parent)
         self.document = document
         self._zoom = 1.0
+        # Until the wheel is used, the sheet is fitted in the window.
+        self._fitted = True
         self._pan = QPointF(24.0, 24.0)
         self._drag_stack: BoardStack | None = None
         self._drag_origin = QPoint()
@@ -96,19 +102,50 @@ class PaperCanvas(QWidget):
         self._refine_now = True
         self.update()
 
-    def view_transform(self) -> QTransform:
-        pixels_per_mm = self._fit_scale() * self._zoom
-        transform = QTransform()
-        transform.translate(self._pan.x(), self._pan.y())
-        transform.scale(pixels_per_mm, pixels_per_mm)
-        return transform
+    def _life_pixels_per_mm(self) -> float:
+        """Logical pixels for one real millimetre on this screen."""
+        screen = self.screen()
+        dpi = 96.0
+        if screen is not None:
+            dpi = screen.physicalDotsPerInch()
+            if dpi < 10:
+                dpi = screen.logicalDotsPerInch()
+        logical_dpi = dpi / max(self.devicePixelRatioF(), 1.0)
+        return max(0.5, logical_dpi / 25.4)
 
-    def _fit_scale(self) -> float:
+    def _page_fit_pixels_per_mm(self) -> float:
         width, height = self.document.page.size_mm()
         margin = 48.0
         avail_w = max(1.0, self.width() - margin)
         avail_h = max(1.0, self.height() - margin)
         return min(avail_w / width, avail_h / height)
+
+    def _fit_zoom(self) -> float:
+        return self._page_fit_pixels_per_mm() / self._life_pixels_per_mm()
+
+    def _clamp_zoom(self, zoom: float) -> float:
+        # Always allow the whole sheet on screen, and a little further out.
+        lower = min(ZOOM_MIN, self._fit_zoom() * ZOOM_MIN)
+        return min(ZOOM_MAX, max(lower, zoom))
+
+    def _apply_fitted_zoom(self) -> None:
+        if not self._fitted:
+            return
+        self._zoom = self._clamp_zoom(self._fit_zoom())
+        self._pan = QPointF(24.0, 24.0)
+
+    def _set_zoom(self, zoom: float, anchor_px: QPointF, anchor_mm: QPointF) -> None:
+        self._zoom = self._clamp_zoom(zoom)
+        mapped = self.view_transform().map(anchor_mm)
+        self._pan += anchor_px - mapped
+        self.update()
+
+    def view_transform(self) -> QTransform:
+        pixels_per_mm = self._life_pixels_per_mm() * self._zoom
+        transform = QTransform()
+        transform.translate(self._pan.x(), self._pan.y())
+        transform.scale(pixels_per_mm, pixels_per_mm)
+        return transform
 
     def mm_from_widget(self, pos: QPoint) -> QPointF:
         inverted, ok = self.view_transform().inverted()
@@ -118,7 +155,7 @@ class PaperCanvas(QWidget):
 
     def _pixels_per_mm(self) -> float:
         # Physical pixels, so a HiDPI screen does not upscale a soft image.
-        return max(0.05, self._fit_scale() * self._zoom * max(1.0, self.devicePixelRatioF()))
+        return max(0.05, self._life_pixels_per_mm() * self._zoom * max(1.0, self.devicePixelRatioF()))
 
     def _visible_local_rect(self, stack: BoardStack) -> QRectF:
         width, height = stack.size_mm()
@@ -223,6 +260,7 @@ class PaperCanvas(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: ANN001
         del event
+        self._apply_fitted_zoom()
         self._rebuild = self._refine_now
         self._refine_now = False
         self._forget_removed_stacks()
@@ -244,18 +282,14 @@ class PaperCanvas(QWidget):
         if delta == 0:
             return
         factor = 1.1 if delta > 0 else 1 / 1.1
-        old = self.view_transform()
         cursor = QPointF(event.position())
         mm = self.mm_from_widget(event.position().toPoint())
-        self._zoom = min(8.0, max(0.2, self._zoom * factor))
-        new = self.view_transform()
-        mapped = new.map(mm)
-        self._pan += cursor - mapped
-        del old
-        self.update()
+        self._fitted = False
+        self._set_zoom(self._zoom * factor, cursor, mm)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.MiddleButton:
+            self._fitted = False
             self._panning = True
             self._pan_origin = event.position().toPoint()
             self._pan_start = QPointF(self._pan)
@@ -282,7 +316,7 @@ class PaperCanvas(QWidget):
             return
         if self._drag_stack is None:
             return
-        scale = self._fit_scale() * self._zoom
+        scale = self._life_pixels_per_mm() * self._zoom
         delta = event.position().toPoint() - self._drag_origin
         self._drag_stack.x_mm = self._drag_start.x() + delta.x() / scale
         self._drag_stack.y_mm = self._drag_start.y() + delta.y() / scale
@@ -303,6 +337,4 @@ class PaperCanvas(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: ANN001
         super().resizeEvent(event)
-        # Keep a small margin around the paper when the window changes.
-        if abs(self._zoom - 1.0) < 1e-6:
-            self._pan = QPointF(24.0, 24.0)
+        self._apply_fitted_zoom()

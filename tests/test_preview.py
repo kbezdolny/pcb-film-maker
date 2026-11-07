@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QImage, QPainter
 
 from pcb_film.document import FilmDocument
-from pcb_film.render import layer_shapes, rasterize_stack_artwork
+from pcb_film.render import layer_shapes, paint_selection, rasterize_stack_artwork
 from pcb_film.ui.main_window import MainWindow
 
 
@@ -14,6 +14,41 @@ def _local_color(image, bounds, gerber_x: float, gerber_y: float, ppm: float) ->
     local_x = gerber_x - bounds[0]
     local_y = bounds[3] - gerber_y
     return image.pixelColor(int(local_x * ppm), int(local_y * ppm))
+
+
+def _selection_thickness(stack, scale: float) -> int:
+    image = QImage(700, 400, QImage.Format.Format_ARGB32)
+    image.fill(QColor("white"))
+    painter = QPainter(image)
+    painter.translate(24, 30)
+    painter.scale(scale, scale)
+    paint_selection(painter, stack)
+    painter.end()
+    runs: list[int] = []
+    for x in range(0, image.width(), 3):
+        run = 0
+        best = 0
+        for y in range(image.height()):
+            color = image.pixelColor(x, y)
+            if color.blue() > 150 and color.red() < 100:
+                run += 1
+                best = max(best, run)
+            else:
+                run = 0
+        if best:
+            runs.append(best)
+    assert runs
+    runs.sort()
+    return runs[len(runs) // 2]
+
+
+def test_selection_line_does_not_thicken_when_zoomed(qapp, fixture_dir: Path) -> None:
+    del qapp
+    doc = FilmDocument()
+    stack = doc.add_files([fixture_dir / "board-Edge_Cuts.gbr"])
+    near = _selection_thickness(stack, 2.0)
+    far = _selection_thickness(stack, 8.0)
+    assert far <= near + 1
 
 
 def test_layer_shapes_are_built_once(qapp, fixture_dir: Path) -> None:
@@ -110,6 +145,7 @@ def test_preview_reuses_artwork_while_moving(qapp, fixture_dir: Path) -> None:
     window.canvas.repaint()
     assert window.canvas._rasters[stack.id].image is first
 
+    window.canvas._fitted = False
     window.canvas._zoom = 2.0
     window.canvas.repaint()
     assert window.canvas._rasters[stack.id].image is first

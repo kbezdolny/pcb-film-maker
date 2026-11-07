@@ -368,7 +368,9 @@ def paint_selection(painter: QPainter, stack: BoardStack) -> None:
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     pen = QPen(STACK_HIGHLIGHT)
-    pen.setWidthF(0.45)
+    # A millimetre width grows with the view zoom. A cosmetic pen stays one pixel.
+    pen.setCosmetic(True)
+    pen.setWidthF(1.0)
     pen.setStyle(Qt.PenStyle.DashLine)
     painter.setPen(pen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
