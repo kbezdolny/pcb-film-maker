@@ -21,6 +21,7 @@ def _px_per_mm(canvas) -> float:
 
 def test_zoom_is_life_size_on_every_paper(qapp) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.resize(1100, 800)
     window.show()
     qapp.processEvents()
@@ -50,6 +51,7 @@ def test_zoom_is_life_size_on_every_paper(qapp) -> None:
 def test_main_window_selection_sync(qapp, fixture_dir: Path) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     doc = window.document
     doc.add_files(
         [
@@ -79,6 +81,7 @@ def test_main_window_selection_sync(qapp, fixture_dir: Path) -> None:
 
 def test_long_path_does_not_widen_the_window(qapp, fixture_dir: Path, tmp_path: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     before = window.minimumSizeHint().width()
@@ -144,6 +147,7 @@ def _right_click_labels(listing, item) -> list[str]:
 
 def test_right_click_opens_stack_and_file_menus(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.resize(1400, 860)
     window.show()
     qapp.processEvents()
@@ -157,6 +161,7 @@ def test_right_click_opens_stack_and_file_menus(qapp, fixture_dir: Path) -> None
 
 def test_visible_hides_a_file_and_a_stack(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
@@ -200,6 +205,7 @@ def test_hidden_stack_is_left_off_the_sheet(qapp, fixture_dir: Path) -> None:
 
 def test_file_menu_moves_the_selected_file_down(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files(
@@ -214,6 +220,7 @@ def test_file_menu_moves_the_selected_file_down(qapp, fixture_dir: Path) -> None
 
 def test_drop_reorders_without_removing_the_row(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files(
@@ -254,6 +261,7 @@ def test_drop_reorders_without_removing_the_row(qapp, fixture_dir: Path) -> None
 
 def test_ctrl_z_restores_a_deleted_stack(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
@@ -281,6 +289,7 @@ def test_ctrl_z_restores_a_deleted_stack(qapp, fixture_dir: Path) -> None:
 
 def test_ctrl_y_and_ctrl_shift_z_redo(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
@@ -314,6 +323,7 @@ def test_ctrl_y_and_ctrl_shift_z_redo(qapp, fixture_dir: Path) -> None:
 
 def test_ctrl_z_undoes_a_paste(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
@@ -327,6 +337,7 @@ def test_ctrl_z_undoes_a_paste(qapp, fixture_dir: Path) -> None:
 
 def test_file_menu_copies_and_duplicates_a_file(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files(
@@ -357,6 +368,7 @@ def test_file_menu_copies_and_duplicates_a_file(qapp, fixture_dir: Path) -> None
 
 def test_copy_and_paste_duplicates_the_stack(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files(
@@ -396,6 +408,7 @@ def test_copy_and_paste_duplicates_the_stack(qapp, fixture_dir: Path) -> None:
 
 def test_ctrl_c_v_and_delete_act_on_the_stack(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     window.document.add_files(
@@ -446,6 +459,7 @@ def _click_row(window: MainWindow, item, modifiers=Qt.KeyboardModifier.NoModifie
 def test_group_copy_paste_delete_and_undo(qapp, fixture_dir: Path) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     first, second, third = _three_boards(window, fixture_dir)
     first.x_mm, first.y_mm = 12.0, 18.0
     second.x_mm, second.y_mm = 40.0, 22.0
@@ -474,6 +488,7 @@ def test_group_copy_paste_delete_and_undo(qapp, fixture_dir: Path) -> None:
 
 def test_inspector_shifts_every_selected_stack(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     first, second, _third = _three_boards(window, fixture_dir)
@@ -508,6 +523,7 @@ def test_inspector_shifts_every_selected_stack(qapp, fixture_dir: Path) -> None:
 
 def test_paper_selects_boxes_and_moves_stacks(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.resize(1200, 800)
     window.show()
     qapp.processEvents()
@@ -579,6 +595,7 @@ def test_paper_selects_boxes_and_moves_stacks(qapp, fixture_dir: Path) -> None:
 
 def test_arrow_keys_move_selected_stacks(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     first, second, third = _three_boards(window, fixture_dir)
@@ -661,6 +678,7 @@ def test_arrow_keys_move_selected_stacks(qapp, fixture_dir: Path) -> None:
 
 def test_list_ctrl_and_shift_select_stacks(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     first, second, third = _three_boards(window, fixture_dir)
@@ -720,6 +738,7 @@ def _click_stack_arrow(window: MainWindow, stack_id: str) -> None:
 
 def test_stack_arrow_hides_and_shows_its_files(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files(
@@ -761,6 +780,7 @@ def test_stack_arrow_hides_and_shows_its_files(qapp, fixture_dir: Path) -> None:
 
 def test_unit_box_shows_inches_and_stores_millimetres(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     qapp.processEvents()
     stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])

@@ -4,14 +4,16 @@ import re
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSettings, QSize
 from PySide6.QtGui import QImage, QImageReader
 
 from pcb_film.align import Span, snap_span
 from pcb_film.document import FilmDocument
 from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
 from pcb_film.page import MM_PER_INCH
+from pcb_film.recent import RecentProjects
 from pcb_film.rulers import is_major, minor_step
+from pcb_film.ui.main_window import MainWindow
 
 
 def test_snap_meets_an_opposite_side_and_ignores_a_far_one() -> None:
@@ -101,3 +103,45 @@ def test_oversized_raster_writes_nothing(qapp, tmp_path: Path) -> None:
     with pytest.raises(ExportError):
         export_png(doc, dest)
     assert not dest.exists()
+
+
+def _settings(tmp_path: Path) -> QSettings:
+    return QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat)
+
+
+def test_recent_list_keeps_ten_unique_paths_newest_first(tmp_path: Path) -> None:
+    recent = RecentProjects(_settings(tmp_path))
+    for index in range(12):
+        recent.remember(tmp_path / f"board-{index}.pcbf")
+    entries = recent.entries()
+    assert len(entries) == 10
+    assert entries[0].path.name == "board-11.pcbf"
+    assert entries[-1].path.name == "board-2.pcbf"
+    recent.remember(tmp_path / "board-5.pcbf")
+    names = [entry.path.name for entry in recent.entries()]
+    assert names[0] == "board-5.pcbf"
+    assert names.count("board-5.pcbf") == 1
+    recent.remove(tmp_path / "board-5.pcbf")
+    assert "board-5.pcbf" not in [entry.path.name for entry in recent.entries()]
+    recent.clear()
+    assert recent.entries() == []
+
+
+def test_launch_shows_the_start_page_and_closing_returns_there(qapp, tmp_path: Path) -> None:
+    del qapp
+    recent = RecentProjects(_settings(tmp_path))
+    window = MainWindow(recent)
+    assert window.tabs.count() == 0
+    assert window.windowTitle() == "PCB Film"
+    assert not window._save_action.isEnabled()
+    assert not window._export_actions[0].isEnabled()
+    assert window._pages.currentWidget() is window._home
+
+    window._new_sheet()
+    assert window.tabs.count() == 1
+    assert window.windowTitle() == "Untitled — PCB Film"
+    assert window._save_action.isEnabled()
+    window._close_tab(0)
+    assert window.tabs.count() == 0
+    assert window.windowTitle() == "PCB Film"
+    window.close()
