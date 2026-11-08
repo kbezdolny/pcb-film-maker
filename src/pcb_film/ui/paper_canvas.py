@@ -111,8 +111,8 @@ class PaperCanvas(QWidget):
         self.setMinimumSize(360, 360)
         # paintEvent fills every pixel itself.
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
-        self.document.changed.connect(self.update)
-        self.document.selection_changed.connect(self.update)
+        self.document.changed.connect(self._on_document_changed)
+        self.document.selection_changed.connect(self._on_document_changed)
 
     def _refine_timeout(self) -> None:
         self._refine_now = True
@@ -149,6 +149,44 @@ class PaperCanvas(QWidget):
             return
         self._zoom = self._clamp_zoom(self._fit_zoom())
         self._pan = QPointF(24.0, 24.0)
+
+    def fit_sheet(self) -> None:
+        """Show the whole page again. A new or opened sheet has its own view."""
+        self._fitted = True
+        self._apply_fitted_zoom()
+        self.update()
+
+    def capture_view(self) -> tuple[bool, float, float, float]:
+        return (self._fitted, self._zoom, self._pan.x(), self._pan.y())
+
+    def apply_view(self, fitted: bool, zoom: float, pan_x: float, pan_y: float) -> None:
+        self._fitted = fitted
+        self._zoom = zoom
+        self._pan = QPointF(pan_x, pan_y)
+        if fitted:
+            self._apply_fitted_zoom()
+        self.update()
+
+    def set_document(self, document: FilmDocument) -> None:
+        if document is not self.document:
+            self.document.changed.disconnect(self._on_document_changed)
+            self.document.selection_changed.disconnect(self._on_document_changed)
+            self.document = document
+            self.document.changed.connect(self._on_document_changed)
+            self.document.selection_changed.connect(self._on_document_changed)
+        self._refine.stop()
+        self._rasters.clear()
+        self._drag_armed = False
+        self._drag_noted = False
+        self._press_stack = None
+        self._collapse_on_release = False
+        self._marquee = False
+        self._panning = False
+        self.unsetCursor()
+        self.update()
+
+    def _on_document_changed(self) -> None:
+        self.update()
 
     def _set_zoom(self, zoom: float, anchor_px: QPointF, anchor_mm: QPointF) -> None:
         self._zoom = self._clamp_zoom(zoom)

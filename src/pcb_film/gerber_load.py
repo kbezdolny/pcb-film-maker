@@ -74,14 +74,33 @@ def _open_excellon(path: Path):
     text = path.read_text(encoding="utf-8", errors="replace")
     settings, text = _kicad_drill_settings(text)
     if settings is None:
+        # Opening the real path lets gerbonara read nc_param.txt beside an Allegro drill.
         return ExcellonFile.open(path)
     return ExcellonFile.from_string(text, settings=settings, filename=str(path))
+
+
+def _open_excellon_text(text: str, filename: str):
+    settings, text = _kicad_drill_settings(text)
+    if settings is None:
+        return ExcellonFile.from_string(text, filename=filename)
+    return ExcellonFile.from_string(text, settings=settings, filename=filename)
+
+
+def open_cam_bytes(name: str, data: bytes):
+    """Parse CAM data. ``name`` is the original file name, used in errors and for the drill role."""
+    named = Path(name)
+    text = data.decode("utf-8", errors="replace")
+    return _parse_text(text, named.name, guess_role(named))
 
 
 def open_cam_file(path: Path):
     path = Path(path)
     if not path.is_file():
         raise GerberLoadError(f"File not found: {path}")
+    return _parse_path(path)
+
+
+def _parse_path(path: Path):
     role = guess_role(path)
     errors: list[str] = []
     if looks_like_excellon(path, role):
@@ -105,11 +124,36 @@ def open_cam_file(path: Path):
     raise GerberLoadError(f"Could not open {path.name}: {'; '.join(errors)}")
 
 
+def _parse_text(text: str, filename: str, role: LayerRole):
+    named = Path(filename)
+    errors: list[str] = []
+    if looks_like_excellon(named, role):
+        try:
+            return _open_excellon_text(text, filename)
+        except Exception as exc:  # noqa: BLE001 — gerbonara raises mixed types
+            errors.append(f"Excellon: {exc}")
+        try:
+            return GerberFile.from_string(text, filename=filename)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"Gerber: {exc}")
+    else:
+        try:
+            return GerberFile.from_string(text, filename=filename)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"Gerber: {exc}")
+        try:
+            return _open_excellon_text(text, filename)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"Excellon: {exc}")
+    raise GerberLoadError(f"Could not open {filename}: {'; '.join(errors)}")
+
+
 @dataclass
 class FilmLayer:
     path: Path
     role: LayerRole
     document: object
+    source_bytes: bytes
     id: str = field(default_factory=_new_id)
     visible: bool = True
     invert: bool = False
@@ -130,8 +174,19 @@ class FilmLayer:
 
 def load_layer(path: Path) -> FilmLayer:
     path = Path(path)
+    if not path.is_file():
+        raise GerberLoadError(f"File not found: {path}")
+    # The copy is what a project file stores. A later save does not read this path again.
+    data = path.read_bytes()
+    # Parse the path, not only the copy, so a drill file can still see notes beside it.
     document = open_cam_file(path)
     role = guess_role(path)
     # Drill hits are clear by default so they read as holes on top of copper.
     # Uncheck Invert, or move the file under the copper, for solid black hits.
-    return FilmLayer(path=path, role=role, document=document, invert=role is LayerRole.DRILL)
+    return FilmLayer(
+        path=path,
+        role=role,
+        document=document,
+        source_bytes=data,
+        invert=role is LayerRole.DRILL,
+    )

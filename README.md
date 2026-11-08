@@ -26,4 +26,5 @@ powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1
 2. **New stack** — another board on the same sheet.
 3. Click a file in the explorer to edit **visible** / **invert**. Placement (X/Y, rotation, mirror, frame, crop marks) is on that file’s stack; the canvas highlights it on the paper.
 4. Drag a stack on the sheet. Mouse wheel zooms the view only (print scale stays 1:1 mm).
-5. **Save PDF** or **Print**. If the driver offers “Fit to page”, leave it off.
+5. **File → New** opens another sheet in a tab. **File → Save** writes the current sheet as a `.pcbf` project. **File → Open** adds that project as a tab, or switches to it when it is already open. The project keeps a copy of each Gerber and drill. You can also pass a path when you start the app.
+6. **Export → Save PDF** or **Export → Print**. If the driver offers “Fit to page”, leave it off.
