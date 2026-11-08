@@ -21,7 +21,9 @@ def _ink_bounds_mm(stack: BoardStack, scale: float) -> QRectF | None:
     ys: list[int] = []
     for y in range(image.height()):
         for x in range(image.width()):
-            if image.pixelColor(x, y).red() < 80:
+            # A thin stroke is only a pixel or two tall at a coarse scale, and
+            # antialiasing keeps it gray. Count any mark, not only near-black.
+            if image.pixelColor(x, y).red() < 200:
                 xs.append(x)
                 ys.append(y)
     if not xs:
@@ -47,8 +49,10 @@ def test_name_is_zoom_stable_and_outside_the_board(qapp, fixture_dir: Path) -> N
     width, _height = stack.size_mm()
     band = name_band_mm(width)
     assert band is not None
-    near = _ink_bounds_mm(stack, 3.0)
-    far = _ink_bounds_mm(stack, 7.0)
+    # The band is about 2 mm tall. These scales keep that stroke several
+    # pixels high, so the measured size is the outline and not a gray fringe.
+    near = _ink_bounds_mm(stack, 10.0)
+    far = _ink_bounds_mm(stack, 18.0)
     assert near is not None and far is not None
     assert abs(near.height() - far.height()) < 0.45
     assert abs(near.width() - far.width()) < 1.2

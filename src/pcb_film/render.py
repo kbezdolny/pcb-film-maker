@@ -361,8 +361,12 @@ def _draw_stack_name(painter: QPainter, name: str, width: float, *, above_mm: fl
     if band is None:
         return
     # Outlines in millimetres. PDF text-to-path under a scaled painter blows
-    # the glyphs up into page-sized filled shapes.
-    font = QFont("Segoe UI")
+    # the glyphs up into page-sized filled shapes. Segoe UI is the Windows
+    # face; the others are scalable faces for Linux, where a bitmap fallback
+    # would change size with the painter's zoom.
+    font = QFont()
+    font.setFamilies(["Segoe UI", "DejaVu Sans", "Liberation Sans"])
+    font.setStyleStrategy(QFont.StyleStrategy.PreferOutline)
     font.setPixelSize(64)
     metrics = QFontMetricsF(font)
     text = metrics.elidedText(name, Qt.TextElideMode.ElideRight, band.width() / band.height() * 64 * 0.85)

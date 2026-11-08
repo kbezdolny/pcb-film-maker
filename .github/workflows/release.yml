@@ -39,7 +39,9 @@ jobs:
             libxcb-shape0 \
             libxcb-xfixes0 \
             libxcb-xinerama0 \
-            libxcb-xkb1
+            libxcb-xkb1 \
+            fontconfig \
+            fonts-dejavu-core
           sudo apt-get install -y --no-install-recommends libglib2.0-0t64 \
             || sudo apt-get install -y --no-install-recommends libglib2.0-0
 
