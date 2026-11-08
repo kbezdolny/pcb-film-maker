@@ -15,7 +15,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from pcb_film.align import Span, snap_span
+from pcb_film.align import GapGuide, SnapPull, Span, locked_delta, snap_move
 from pcb_film.document import FilmDocument
 from pcb_film.page import MM_PER_INCH, length_to_display
 from pcb_film.render import (
@@ -125,6 +125,7 @@ class PaperCanvas(QWidget):
         self._pointer: QPoint | None = None
         self._guide_x: float | None = None
         self._guide_y: float | None = None
+        self._gap_guides: list[GapGuide] = []
         self._rasters: dict[str, _Raster] = {}
         self._rebuild = False
         self._refine_now = False
@@ -214,6 +215,7 @@ class PaperCanvas(QWidget):
         self._panning = False
         self._guide_x = None
         self._guide_y = None
+        self._gap_guides = []
         self.unsetCursor()
         self.update()
 
@@ -451,8 +453,8 @@ class PaperCanvas(QWidget):
             self._drag_noted = True
             self._collapse_on_release = False
         scale = self._life_pixels_per_mm() * self._zoom
-        dx = delta_px.x() / scale
-        dy = delta_px.y() / scale
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        dx, dy = locked_delta(delta_px.x() / scale, delta_px.y() / scale, shift=shift)
         for stack in self.document.stacks:
             start = self._drag_starts.get(stack.id)
             if start is None:
@@ -461,8 +463,13 @@ class PaperCanvas(QWidget):
             stack.y_mm = start.y() + dy
         self._guide_x = None
         self._guide_y = None
+        self._gap_guides = []
         if not (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
-            self._snap_drag(_SNAP_PX / scale)
+            self._snap_drag(
+                _SNAP_PX / scale,
+                lock_x=shift and dx == 0.0,
+                lock_y=shift and dy == 0.0,
+            )
         self.document.notify_changed()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -491,6 +498,7 @@ class PaperCanvas(QWidget):
         self._drag_starts = {}
         self._guide_x = None
         self._guide_y = None
+        self._gap_guides = []
         self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: ANN001, N802
@@ -556,8 +564,12 @@ class PaperCanvas(QWidget):
         painter.drawRect(rect)
         painter.restore()
 
-    def _snap_drag(self, threshold_mm: float) -> None:
-        """Move the selection onto the nearest visible side or center. Hidden stacks still ride along."""
+    def _snap_drag(self, threshold_mm: float, *, lock_x: bool = False, lock_y: bool = False) -> None:
+        """Move the selection onto the nearest visible side, center, or repeated gap.
+
+        Hidden stacks are not targets and do not extend the box, but they still ride along.
+        A locked axis is the one Shift is holding still.
+        """
         moving = [
             stack_page_polygon(stack).boundingRect()
             for stack in self.document.selected_stacks()
@@ -570,25 +582,45 @@ class PaperCanvas(QWidget):
         selected = {stack.id for stack in self.document.selected_stacks()}
         targets_x: list[Span] = []
         targets_y: list[Span] = []
+        stationary: list[tuple[Span, Span]] = []
         for stack in self.document.stacks:
             if not stack.visible or stack.id in selected:
                 continue
             rect = stack_page_polygon(stack).boundingRect()
-            targets_x.append(Span(rect.left(), rect.right()))
-            targets_y.append(Span(rect.top(), rect.bottom()))
+            span_x = Span(rect.left(), rect.right())
+            span_y = Span(rect.top(), rect.bottom())
+            targets_x.append(span_x)
+            targets_y.append(span_y)
+            stationary.append((span_x, span_y))
         width, height = self.document.page.size_mm()
         targets_x.append(Span(0.0, width))
         targets_y.append(Span(0.0, height))
-        pull_x = snap_span(moving_x, targets_x, threshold_mm)
-        pull_y = snap_span(moving_y, targets_y, threshold_mm)
+        pull_x = (
+            SnapPull(0.0, None)
+            if lock_x
+            else snap_move(moving_x, moving_y, targets_x, stationary, threshold_mm, horizontal=True)
+        )
+        pull_y = (
+            SnapPull(0.0, None)
+            if lock_y
+            else snap_move(
+                moving_y,
+                moving_x,
+                targets_y,
+                [(span_y, span_x) for span_x, span_y in stationary],
+                threshold_mm,
+                horizontal=False,
+            )
+        )
         for stack in self.document.selected_stacks():
             stack.x_mm += pull_x.delta
             stack.y_mm += pull_y.delta
         self._guide_x = pull_x.guide
         self._guide_y = pull_y.guide
+        self._gap_guides = [*pull_x.gaps, *pull_y.gaps]
 
     def _paint_guides(self, painter: QPainter) -> None:
-        if self._guide_x is None and self._guide_y is None:
+        if self._guide_x is None and self._guide_y is None and not self._gap_guides:
             return
         painter.save()
         pen = QPen(_GUIDE)
@@ -599,6 +631,19 @@ class PaperCanvas(QWidget):
             painter.drawLine(QPointF(self._guide_x, -1.0e6), QPointF(self._guide_x, 1.0e6))
         if self._guide_y is not None:
             painter.drawLine(QPointF(-1.0e6, self._guide_y), QPointF(1.0e6, self._guide_y))
+        scale = abs(painter.transform().m11())
+        cap = 8.0 / scale if scale > 1.0e-6 else 0.0
+        for mark in self._gap_guides:
+            if mark.horizontal:
+                y = mark.cross
+                painter.drawLine(QPointF(mark.start, y), QPointF(mark.end, y))
+                painter.drawLine(QPointF(mark.start, y - cap), QPointF(mark.start, y + cap))
+                painter.drawLine(QPointF(mark.end, y - cap), QPointF(mark.end, y + cap))
+            else:
+                x = mark.cross
+                painter.drawLine(QPointF(x, mark.start), QPointF(x, mark.end))
+                painter.drawLine(QPointF(x - cap, mark.start), QPointF(x + cap, mark.start))
+                painter.drawLine(QPointF(x - cap, mark.end), QPointF(x + cap, mark.end))
         painter.restore()
 
     def _paint_rulers(self, painter: QPainter) -> None:

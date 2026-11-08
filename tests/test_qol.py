@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import QPointF, QSettings, QSize
 from PySide6.QtGui import QImage, QImageReader
 
-from pcb_film.align import Span, snap_span
+from pcb_film.align import Span, locked_delta, snap_gaps, snap_move, snap_span
 from pcb_film.document import FilmDocument
 from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
 from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
@@ -56,6 +56,92 @@ def test_snap_can_sit_flush_with_either_sheet_edge() -> None:
     right = snap_span(Span(88.0, 98.5), [sheet], 2.0)
     assert right.delta == pytest.approx(1.5)
     assert right.guide == pytest.approx(100.0)
+
+
+def test_gap_repeats_the_interval_on_the_same_row() -> None:
+    row = [(Span(0.0, 10.0), Span(0.0, 8.0)), (Span(15.0, 25.0), Span(0.0, 8.0))]
+    pull = snap_gaps(Span(29.6, 39.6), Span(0.0, 8.0), row, 1.0, horizontal=True)
+    assert pull.delta == pytest.approx(0.4)
+    assert pull.guide is None
+    assert [(mark.start, mark.end, mark.cross) for mark in pull.gaps] == [
+        (10.0, 15.0, 4.0),
+        (25.0, 30.0, 4.0),
+    ]
+
+    ahead = [
+        (Span(20.0, 30.0), Span(0.0, 8.0)),
+        (Span(35.0, 45.0), Span(0.0, 8.0)),
+    ]
+    before = snap_gaps(Span(4.7, 14.7), Span(0.0, 8.0), ahead, 1.0, horizontal=True)
+    assert before.delta == pytest.approx(0.3)
+    assert [(mark.start, mark.end) for mark in before.gaps] == [(30.0, 35.0), (15.0, 20.0)]
+
+
+def test_gap_ignores_a_far_interval_and_a_different_row() -> None:
+    row = [(Span(0.0, 10.0), Span(0.0, 8.0)), (Span(15.0, 25.0), Span(0.0, 8.0))]
+    far = snap_gaps(Span(40.0, 50.0), Span(0.0, 8.0), row, 1.0, horizontal=True)
+    assert far.delta == 0.0
+    assert far.gaps == ()
+    other = snap_gaps(Span(29.6, 39.6), Span(20.0, 28.0), row, 1.0, horizontal=True)
+    assert other.gaps == ()
+
+
+def test_gap_splits_the_space_between_two_stacks_and_a_column() -> None:
+    pair = [(Span(0.0, 10.0), Span(0.0, 8.0)), (Span(30.0, 40.0), Span(0.0, 8.0))]
+    between = snap_gaps(Span(12.0, 18.0), Span(0.0, 8.0), pair, 6.0, horizontal=True)
+    assert between.delta == pytest.approx(5.0)
+    assert [(mark.start, mark.end) for mark in between.gaps] == [(10.0, 17.0), (23.0, 30.0)]
+
+    column = [(Span(0.0, 10.0), Span(0.0, 8.0)), (Span(15.0, 25.0), Span(0.0, 8.0))]
+    down = snap_gaps(Span(29.5, 39.5), Span(0.0, 8.0), column, 1.0, horizontal=False)
+    assert down.delta == pytest.approx(0.5)
+    assert down.gaps[0].horizontal is False
+    assert [(mark.start, mark.end) for mark in down.gaps] == [(10.0, 15.0), (25.0, 30.0)]
+
+
+def test_the_nearer_interval_wins_and_a_closer_side_beats_it() -> None:
+    row = [
+        (Span(0.0, 10.0), Span(0.0, 8.0)),
+        (Span(15.0, 25.0), Span(0.0, 8.0)),
+        (Span(40.0, 50.0), Span(0.0, 8.0)),
+    ]
+    nearer = snap_gaps(Span(54.7, 64.7), Span(0.0, 8.0), row, 1.0, horizontal=True)
+    assert nearer.delta == pytest.approx(0.3)
+    assert (10.0, 15.0) in [(mark.start, mark.end) for mark in nearer.gaps]
+    assert (25.0, 40.0) not in [(mark.start, mark.end) for mark in nearer.gaps]
+
+    same_row = row[:2]
+    side = snap_move(
+        Span(14.8, 24.8),
+        Span(0.0, 8.0),
+        [Span(14.85, 20.0)],
+        same_row,
+        1.0,
+        horizontal=True,
+    )
+    assert side.delta == pytest.approx(0.05)
+    assert side.guide == pytest.approx(14.85)
+    assert side.gaps == ()
+
+    gap = snap_move(
+        Span(14.8, 24.8),
+        Span(0.0, 8.0),
+        [Span(15.5, 30.0)],
+        same_row,
+        1.0,
+        horizontal=True,
+    )
+    assert gap.delta == pytest.approx(0.2)
+    assert gap.guide is None
+    assert gap.gaps
+
+
+def test_shift_keeps_the_drag_on_the_farther_axis() -> None:
+    assert locked_delta(3.0, 1.0, shift=False) == (3.0, 1.0)
+    assert locked_delta(3.0, 1.0, shift=True) == (3.0, 0.0)
+    assert locked_delta(1.0, 4.0, shift=True) == (0.0, 4.0)
+    assert locked_delta(-3.0, 2.0, shift=True) == (-3.0, 0.0)
+    assert locked_delta(2.0, -2.0, shift=True) == (2.0, 0.0)
 
 
 def test_minor_step_grows_as_the_pixels_shrink() -> None:
