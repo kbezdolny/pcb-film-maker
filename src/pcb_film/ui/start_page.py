@@ -2,11 +2,26 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QDateTime, QTimeZone, Qt, Signal
-from PySide6.QtGui import QColor, QKeyEvent
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QDateTime, QSize, QTimeZone, Qt, Signal
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from pcb_film.recent import RecentEntry
+
+# The start column stays a narrow centered strip, not a full-width bar.
+_PANEL_RATIO = 0.30
+_MISSING = "#8a8a8a"
+_MUTED = "#6a6a6a"
 
 
 def _format_used(used_at: str) -> str:
@@ -15,6 +30,52 @@ def _format_used(used_at: str) -> str:
         return ""
     moment.setTimeZone(QTimeZone.utc())
     return moment.toLocalTime().toString("yyyy-MM-dd HH:mm")
+
+
+class _ElidingLabel(QLabel):
+    """One line of text that shortens itself to the width it is given."""
+
+    def __init__(self, text: str, mode: Qt.TextElideMode) -> None:
+        super().__init__()
+        self._full = text
+        self._mode = mode
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(text)
+
+    def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
+        width = self.contentsRect().width()
+        self.setText(self.fontMetrics().elidedText(self._full, self._mode, max(0, width)))
+        super().resizeEvent(event)
+
+
+class _RecentRow(QWidget):
+    """Filename and time on one line, the folder underneath."""
+
+    def __init__(self, name: str, when: str, folder: str, *, missing: bool) -> None:
+        super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        ink = _MISSING if missing else "palette(window-text)"
+        muted = _MISSING if missing else _MUTED
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(2)
+
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        self._name = _ElidingLabel(name, Qt.TextElideMode.ElideRight)
+        self._name.setStyleSheet(f"font-weight: 600; color: {ink}; background: transparent;")
+        self._when = QLabel(when)
+        self._when.setStyleSheet(f"color: {muted}; background: transparent;")
+        self._when.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(self._name, 1)
+        top.addWidget(self._when, 0)
+        layout.addLayout(top)
+
+        self._path = _ElidingLabel(folder, Qt.TextElideMode.ElideMiddle)
+        self._path.setStyleSheet(f"color: {muted}; background: transparent;")
+        layout.addWidget(self._path)
+        self.setStyleSheet("background: transparent;")
 
 
 class StartPage(QWidget):
@@ -27,34 +88,62 @@ class StartPage(QWidget):
         root = QVBoxLayout(self)
         root.addStretch(1)
 
-        column = QVBoxLayout()
-        column.setSpacing(12)
-        title = QLabel("PCB Film")
+        band = QHBoxLayout()
+        band.addStretch(1)
+        self._panel = QWidget()
+        column = QVBoxLayout(self._panel)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(16)
+
+        title = QLabel("Welcome to PCB Film Maker")
+        title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         title.setStyleSheet("font-size: 22px; font-weight: 600;")
         column.addWidget(title)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         new_button = QPushButton("New")
         open_button = QPushButton("Open")
         new_button.clicked.connect(self.new_requested.emit)
         open_button.clicked.connect(self.open_requested.emit)
+        new_button.setMinimumWidth(88)
+        open_button.setMinimumWidth(88)
+        buttons.addStretch(1)
         buttons.addWidget(new_button)
         buttons.addWidget(open_button)
         buttons.addStretch(1)
         column.addLayout(buttons)
 
         self._empty = QLabel("No recent projects")
-        self._empty.setStyleSheet("color: #555;")
+        self._empty.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty.setStyleSheet(f"color: {_MUTED};")
         column.addWidget(self._empty)
 
         self._list = QListWidget()
-        self._list.setMinimumWidth(460)
-        self._list.setMinimumHeight(280)
+        self._list.setFrameShape(QFrame.Shape.NoFrame)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setSpacing(2)
+        self._list.setStyleSheet(
+            "QListWidget { background: transparent; outline: none; }"
+            "QListWidget::item { border-radius: 6px; }"
+            "QListWidget::item:hover { background: rgba(0, 0, 0, 0.04); }"
+            "QListWidget::item:selected, QListWidget::item:selected:!active {"
+            " background: rgba(30, 120, 220, 0.10);"
+            " color: palette(text);"
+            "}"
+        )
         self._list.itemClicked.connect(self._activate)
         self._list.itemActivated.connect(self._activate)
         column.addWidget(self._list)
-        root.addLayout(column)
+        band.addWidget(self._panel)
+        band.addStretch(1)
+        root.addLayout(band)
         root.addStretch(1)
+
+    def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().resizeEvent(event)
+        self._fit_panel()
+        self._fit_list()
 
     def set_entries(self, entries: list[RecentEntry]) -> None:
         self._list.clear()
@@ -62,18 +151,15 @@ class StartPage(QWidget):
         self._list.setVisible(bool(entries))
         for entry in entries:
             missing = not entry.path.is_file()
-            when = _format_used(entry.used_at)
             name = entry.path.name + (" (missing)" if missing else "")
-            folder = self._list.fontMetrics().elidedText(str(entry.path.parent), Qt.TextElideMode.ElideMiddle, 440)
-            lines = [name, folder]
-            if when:
-                lines.append(when)
-            item = QListWidgetItem("\n".join(lines))
+            row = _RecentRow(name, _format_used(entry.used_at), str(entry.path.parent), missing=missing)
+            item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, str(entry.path))
             item.setToolTip(str(entry.path))
-            if missing:
-                item.setForeground(QColor(140, 140, 140))
+            item.setSizeHint(QSize(10, max(row.sizeHint().height(), 48)))
             self._list.addItem(item)
+            self._list.setItemWidget(item, row)
+        self._fit_list()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -82,6 +168,32 @@ class StartPage(QWidget):
                 self._activate(item)
                 return
         super().keyPressEvent(event)
+
+    def _fit_panel(self) -> None:
+        if self.width() < 100:
+            return
+        available = max(160, self.width() - 48)
+        width = min(available, max(160, int(self.width() * _PANEL_RATIO)))
+        self._panel.setFixedWidth(width)
+
+    def _fit_list(self) -> None:
+        count = self._list.count()
+        if count == 0:
+            return
+        height = 0
+        for index in range(count):
+            item = self._list.item(index)
+            widget = self._list.itemWidget(item)
+            row_height = item.sizeHint().height()
+            if widget is not None:
+                row_height = max(row_height, widget.sizeHint().height())
+            height += row_height
+        height += self._list.spacing() * max(0, count - 1)
+        height += 2 * self._list.frameWidth()
+        margins = self._list.contentsMargins()
+        height += margins.top() + margins.bottom() + 8
+        cap = max(140, self.height() - 200)
+        self._list.setFixedHeight(min(height, cap))
 
     def _activate(self, item: QListWidgetItem) -> None:
         path = item.data(Qt.ItemDataRole.UserRole)

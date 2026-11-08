@@ -4,17 +4,19 @@ import re
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPointF, QSettings, QSize
+from PySide6.QtCore import QPointF, QSettings, QSize, Qt
 from PySide6.QtGui import QImage, QImageReader
+from PySide6.QtTest import QTest
 
 from pcb_film.align import Span, locked_delta, snap_gaps, snap_move, snap_span
 from pcb_film.document import FilmDocument
 from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
 from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
 from pcb_film.page import MM_PER_INCH
-from pcb_film.recent import RecentProjects
+from pcb_film.recent import RecentEntry, RecentProjects
 from pcb_film.rulers import is_major, minor_step
 from pcb_film.ui.main_window import MainWindow
+from pcb_film.ui.start_page import StartPage
 
 
 def _settings(tmp_path: Path) -> QSettings:
@@ -244,6 +246,45 @@ def test_launch_shows_the_start_page_and_closing_returns_there(qapp, tmp_path: P
     assert window.tabs.count() == 0
     assert window.windowTitle() == "PCB Film"
     window.close()
+
+
+def test_start_page_centers_a_narrow_recent_list(qapp, tmp_path: Path) -> None:
+    path = tmp_path / "front.pcbf"
+    path.write_bytes(b"")
+    missing = tmp_path / "gone.pcbf"
+    page = StartPage()
+    page.resize(1200, 800)
+    page.show()
+    qapp.processEvents()
+    page.set_entries(
+        [
+            RecentEntry(path, "2026-11-08T18:40:00"),
+            RecentEntry(missing, "2026-11-08T18:00:00"),
+        ]
+    )
+    qapp.processEvents()
+    assert page._panel.width() == pytest.approx(page.width() * 0.30, abs=4)
+    midpoint = page._panel.x() + page._panel.width() / 2
+    assert midpoint == pytest.approx(page.width() / 2, abs=16)
+
+    row = page._list.itemWidget(page._list.item(0))
+    assert row._name._full == "front.pcbf"
+    assert row._path._full == str(path.parent)
+    assert row._when.text()
+    gone = page._list.itemWidget(page._list.item(1))
+    assert gone._name._full == "gone.pcbf (missing)"
+
+    chosen: list[str] = []
+    page.project_chosen.connect(chosen.append)
+    rect = page._list.visualItemRect(page._list.item(0))
+    QTest.mouseClick(
+        page._list.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        rect.center(),
+    )
+    assert chosen == [str(path)]
+    page.close()
 
 
 def test_gerber_drop_adds_to_a_stack_or_places_a_new_one(qapp, fixture_dir: Path, tmp_path: Path) -> None:
