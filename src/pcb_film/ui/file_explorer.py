@@ -279,6 +279,21 @@ class FileExplorer(QWidget):
         self.document.selection_changed.connect(self._sync_selection)
         self.refresh()
 
+    def collapsed_ids(self) -> set[str]:
+        return set(self._collapsed)
+
+    def set_document(self, document: FilmDocument, collapsed: set[str] | None = None) -> None:
+        """Show another sheet. Folded stacks belong to the sheet they were folded on."""
+        if document is not self.document:
+            self.document.structure_changed.disconnect(self.refresh)
+            self.document.selection_changed.disconnect(self._sync_selection)
+            self.document = document
+            self.document.structure_changed.connect(self.refresh)
+            self.document.selection_changed.connect(self._sync_selection)
+        self._collapsed = set(collapsed or ())
+        self._collapsed &= {stack.id for stack in document.stacks}
+        self.refresh()
+
     def refresh(self) -> None:
         self._refreshing = True
         scroll = self.list.verticalScrollBar().value()

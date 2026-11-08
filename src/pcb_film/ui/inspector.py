@@ -142,6 +142,17 @@ class Inspector(QWidget):
         self.document.selection_changed.connect(self.refresh)
         self.refresh()
 
+    def set_document(self, document: FilmDocument) -> None:
+        if document is self.document:
+            self.refresh()
+            return
+        self.document.changed.disconnect(self.refresh)
+        self.document.selection_changed.disconnect(self.refresh)
+        self.document = document
+        self.document.changed.connect(self.refresh)
+        self.document.selection_changed.connect(self.refresh)
+        self.refresh()
+
     def set_display_unit(self, unit: str) -> None:
         self._unit = unit
         self.refresh()
