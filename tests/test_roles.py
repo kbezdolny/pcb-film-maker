@@ -1,0 +1,19 @@
+from pathlib import Path
+
+from pcb_film.roles import LayerRole, guess_role, looks_like_excellon
+
+
+def test_guess_kicad_names() -> None:
+    assert guess_role(Path("board-F_Cu.gbr")) is LayerRole.COPPER_FRONT
+    assert guess_role(Path("board-B_Cu.gbr")) is LayerRole.COPPER_BACK
+    assert guess_role(Path("board-F_Mask.gbr")) is LayerRole.MASK_FRONT
+    assert guess_role(Path("board-F_SilkS.gbr")) is LayerRole.SILK_FRONT
+    assert guess_role(Path("board-Edge_Cuts.gbr")) is LayerRole.EDGE_CUTS
+    assert guess_role(Path("board.drl")) is LayerRole.DRILL
+    assert guess_role(Path("mystery.gbr")) is LayerRole.UNKNOWN
+
+
+def test_legacy_extensions() -> None:
+    assert guess_role(Path("top.gtl")) is LayerRole.COPPER_FRONT
+    assert guess_role(Path("bottom.gbl")) is LayerRole.COPPER_BACK
+    assert looks_like_excellon(Path("holes.drl"))
