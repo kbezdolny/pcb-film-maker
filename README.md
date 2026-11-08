@@ -12,6 +12,14 @@ python -m pip install -e ".[dev]"
 python -m pcb_film
 ```
 
+## Windows executable
+
+One portable file, `dist/PCB-Film.exe`. It does not need Python installed.
+
+```text
+powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1
+```
+
 ## Use
 
 1. **Add files** — drop any mix of `.gbr` / `.drl` into the selected stack. Layers that share Gerber coordinates stay aligned.
