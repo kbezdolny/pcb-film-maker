@@ -1,10 +1,23 @@
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPolygonF, QTransform, QWheelEvent
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QPen,
+    QPolygonF,
+    QTransform,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import QWidget
 
+from pcb_film.align import Span, snap_span
 from pcb_film.document import FilmDocument
+from pcb_film.page import MM_PER_INCH, length_to_display
 from pcb_film.render import (
     PAGE_BACKDROP,
     STACK_HIGHLIGHT,
@@ -14,8 +27,10 @@ from pcb_film.render import (
     stack_artwork_signature,
     stack_contains_page_point,
     stack_intersects_page_rect,
+    stack_page_polygon,
     stack_page_transform,
 )
+from pcb_film.rulers import RULER_PX, format_tick, is_major, minor_step
 from pcb_film.stack import BoardStack
 
 # Keep each cached image inside a size the raster engine can blit comfortably.
@@ -28,6 +43,12 @@ ZOOM_MIN = 0.2
 ZOOM_MAX = 30.0
 # A smaller move is a click. Past this, a drag moves the stacks or draws a box.
 _CLICK_SLOP_PX = 4
+# The magnet is a screen distance, so zooming in makes it tighter in millimetres.
+_SNAP_PX = 6.0
+_GUIDE = QColor(224, 48, 160)
+_RULER_FILL = QColor(236, 236, 236)
+_RULER_INK = QColor(30, 30, 30)
+_POINTER = QColor(196, 40, 40)
 
 
 class _Raster:
@@ -79,6 +100,7 @@ class PaperCanvas(QWidget):
     def __init__(self, document: FilmDocument, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.document = document
+        self._unit = "mm"
         self._zoom = 1.0
         # Until the wheel is used, the sheet is fitted in the window.
         self._fitted = True
@@ -100,6 +122,9 @@ class PaperCanvas(QWidget):
         self._panning = False
         self._pan_origin = QPoint()
         self._pan_start = QPointF()
+        self._pointer: QPoint | None = None
+        self._guide_x: float | None = None
+        self._guide_y: float | None = None
         self._rasters: dict[str, _Raster] = {}
         self._rebuild = False
         self._refine_now = False
@@ -129,11 +154,16 @@ class PaperCanvas(QWidget):
         logical_dpi = dpi / max(self.devicePixelRatioF(), 1.0)
         return max(0.5, logical_dpi / 25.4)
 
+    def set_display_unit(self, unit: str) -> None:
+        self._unit = unit
+        self.update()
+
     def _page_fit_pixels_per_mm(self) -> float:
         width, height = self.document.page.size_mm()
         margin = 48.0
-        avail_w = max(1.0, self.width() - margin)
-        avail_h = max(1.0, self.height() - margin)
+        # The rulers stay pinned, so the sheet fits in what is left beside them.
+        avail_w = max(1.0, self.width() - RULER_PX - margin)
+        avail_h = max(1.0, self.height() - RULER_PX - margin)
         return min(avail_w / width, avail_h / height)
 
     def _fit_zoom(self) -> float:
@@ -182,6 +212,8 @@ class PaperCanvas(QWidget):
         self._collapse_on_release = False
         self._marquee = False
         self._panning = False
+        self._guide_x = None
+        self._guide_y = None
         self.unsetCursor()
         self.update()
 
@@ -197,7 +229,9 @@ class PaperCanvas(QWidget):
     def view_transform(self) -> QTransform:
         pixels_per_mm = self._life_pixels_per_mm() * self._zoom
         transform = QTransform()
-        transform.translate(self._pan.x(), self._pan.y())
+        # Pan is the gray margin. The ruler thickness is added here so a saved
+        # view does not change when the bars are on screen.
+        transform.translate(self._pan.x() + RULER_PX, self._pan.y() + RULER_PX)
         transform.scale(pixels_per_mm, pixels_per_mm)
         return transform
 
@@ -320,7 +354,10 @@ class PaperCanvas(QWidget):
         self._forget_removed_stacks()
         painter = QPainter(self)
         painter.fillRect(self.rect(), PAGE_BACKDROP)
-        painter.setTransform(self.view_transform(), False)
+        content = QRectF(RULER_PX, RULER_PX, max(0.0, self.width() - RULER_PX), max(0.0, self.height() - RULER_PX))
+        painter.save()
+        painter.setClipRect(content)
+        painter.setTransform(self.view_transform())
         paint_document(
             painter,
             self.document,
@@ -330,6 +367,9 @@ class PaperCanvas(QWidget):
             paint_artwork=self._paint_cached_artwork,
         )
         self._paint_marquee(painter)
+        self._paint_guides(painter)
+        painter.restore()
+        self._paint_rulers(painter)
         painter.end()
         self._rebuild = False
 
@@ -385,6 +425,7 @@ class PaperCanvas(QWidget):
         self._arm_move(hit, event.position().toPoint(), collapse=False)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        self._pointer = event.position().toPoint()
         if self._panning:
             delta = event.position().toPoint() - self._pan_origin
             self._pan = self._pan_start + QPointF(delta)
@@ -399,9 +440,11 @@ class PaperCanvas(QWidget):
             self.update()
             return
         if not self._drag_armed:
+            self.update()
             return
         delta_px = event.position().toPoint() - self._drag_origin
         if not self._drag_noted and delta_px.manhattanLength() < _CLICK_SLOP_PX:
+            self.update()
             return
         if not self._drag_noted:
             self.document.remember(coalesce_placement=True)
@@ -416,6 +459,10 @@ class PaperCanvas(QWidget):
                 continue
             stack.x_mm = start.x() + dx
             stack.y_mm = start.y() + dy
+        self._guide_x = None
+        self._guide_y = None
+        if not (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            self._snap_drag(_SNAP_PX / scale)
         self.document.notify_changed()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -442,6 +489,14 @@ class PaperCanvas(QWidget):
         self._press_stack = None
         self._collapse_on_release = False
         self._drag_starts = {}
+        self._guide_x = None
+        self._guide_y = None
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: ANN001, N802
+        self._pointer = None
+        self.update()
+        super().leaveEvent(event)
 
     def _click_modifiers(self, event: QMouseEvent) -> tuple[bool, bool]:
         flags = event.modifiers()
@@ -499,6 +554,132 @@ class PaperCanvas(QWidget):
         painter.setPen(pen)
         painter.setBrush(fill)
         painter.drawRect(rect)
+        painter.restore()
+
+    def _snap_drag(self, threshold_mm: float) -> None:
+        """Move the selection onto the nearest visible side or center. Hidden stacks still ride along."""
+        moving = [
+            stack_page_polygon(stack).boundingRect()
+            for stack in self.document.selected_stacks()
+            if stack.visible
+        ]
+        if not moving:
+            return
+        moving_x = Span(min(rect.left() for rect in moving), max(rect.right() for rect in moving))
+        moving_y = Span(min(rect.top() for rect in moving), max(rect.bottom() for rect in moving))
+        selected = {stack.id for stack in self.document.selected_stacks()}
+        targets_x: list[Span] = []
+        targets_y: list[Span] = []
+        for stack in self.document.stacks:
+            if not stack.visible or stack.id in selected:
+                continue
+            rect = stack_page_polygon(stack).boundingRect()
+            targets_x.append(Span(rect.left(), rect.right()))
+            targets_y.append(Span(rect.top(), rect.bottom()))
+        width, height = self.document.page.size_mm()
+        targets_x.append(Span(0.0, width))
+        targets_y.append(Span(0.0, height))
+        pull_x = snap_span(moving_x, targets_x, threshold_mm)
+        pull_y = snap_span(moving_y, targets_y, threshold_mm)
+        for stack in self.document.selected_stacks():
+            stack.x_mm += pull_x.delta
+            stack.y_mm += pull_y.delta
+        self._guide_x = pull_x.guide
+        self._guide_y = pull_y.guide
+
+    def _paint_guides(self, painter: QPainter) -> None:
+        if self._guide_x is None and self._guide_y is None:
+            return
+        painter.save()
+        pen = QPen(_GUIDE)
+        pen.setCosmetic(True)
+        pen.setWidthF(1.0)
+        painter.setPen(pen)
+        if self._guide_x is not None:
+            painter.drawLine(QPointF(self._guide_x, -1.0e6), QPointF(self._guide_x, 1.0e6))
+        if self._guide_y is not None:
+            painter.drawLine(QPointF(-1.0e6, self._guide_y), QPointF(1.0e6, self._guide_y))
+        painter.restore()
+
+    def _paint_rulers(self, painter: QPainter) -> None:
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_RULER_FILL)
+        painter.drawRect(QRectF(0.0, 0.0, self.width(), RULER_PX))
+        painter.drawRect(QRectF(0.0, 0.0, RULER_PX, self.height()))
+        font = painter.font()
+        font.setPixelSize(10)
+        painter.setFont(font)
+        self._paint_horizontal_ticks(painter)
+        self._paint_vertical_ticks(painter)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_RULER_FILL)
+        painter.drawRect(QRectF(0.0, 0.0, RULER_PX, RULER_PX))
+        painter.setPen(_RULER_INK)
+        unit = "in" if self._unit == "in" else "mm"
+        painter.drawText(QRectF(0.0, 0.0, RULER_PX, RULER_PX), Qt.AlignmentFlag.AlignCenter, unit)
+        if self._pointer is not None:
+            pen = QPen(_POINTER)
+            pen.setWidthF(1.0)
+            painter.setPen(pen)
+            painter.drawLine(self._pointer.x(), 0, self._pointer.x(), int(RULER_PX))
+            painter.drawLine(0, self._pointer.y(), int(RULER_PX), self._pointer.y())
+        painter.restore()
+
+    def _tick_step_mm(self) -> float:
+        pixels_per_mm = self._life_pixels_per_mm() * self._zoom
+        if self._unit == "in":
+            return minor_step(pixels_per_mm * MM_PER_INCH, inches=True) * MM_PER_INCH
+        return minor_step(pixels_per_mm, inches=False)
+
+    def _paint_horizontal_ticks(self, painter: QPainter) -> None:
+        step_mm = self._tick_step_mm()
+        if step_mm <= 0.0 or self.width() <= RULER_PX:
+            return
+        left = self.mm_from_widget(QPoint(int(RULER_PX), int(RULER_PX))).x()
+        right = self.mm_from_widget(QPoint(self.width(), int(RULER_PX))).x()
+        painter.save()
+        painter.setClipRect(QRectF(RULER_PX, 0.0, self.width() - RULER_PX, RULER_PX))
+        painter.setPen(_RULER_INK)
+        start = math.floor(left / step_mm) * step_mm
+        guard = 0
+        page_mm = start
+        while page_mm <= right + step_mm and guard < 4000:
+            guard += 1
+            x = self.view_transform().map(QPointF(page_mm, 0.0)).x()
+            major = is_major(page_mm, step_mm)
+            painter.drawLine(QPointF(x, RULER_PX), QPointF(x, RULER_PX - (14.0 if major else 7.0)))
+            if major:
+                label = format_tick(length_to_display(page_mm, self._unit), length_to_display(step_mm, self._unit))
+                painter.drawText(QPointF(x + 2.0, 11.0), label)
+            page_mm += step_mm
+        painter.restore()
+
+    def _paint_vertical_ticks(self, painter: QPainter) -> None:
+        step_mm = self._tick_step_mm()
+        if step_mm <= 0.0 or self.height() <= RULER_PX:
+            return
+        top = self.mm_from_widget(QPoint(int(RULER_PX), int(RULER_PX))).y()
+        bottom = self.mm_from_widget(QPoint(int(RULER_PX), self.height())).y()
+        painter.save()
+        painter.setClipRect(QRectF(0.0, RULER_PX, RULER_PX, self.height() - RULER_PX))
+        painter.setPen(_RULER_INK)
+        start = math.floor(top / step_mm) * step_mm
+        guard = 0
+        page_mm = start
+        while page_mm <= bottom + step_mm and guard < 4000:
+            guard += 1
+            y = self.view_transform().map(QPointF(0.0, page_mm)).y()
+            major = is_major(page_mm, step_mm)
+            painter.drawLine(QPointF(RULER_PX, y), QPointF(RULER_PX - (14.0 if major else 7.0), y))
+            if major:
+                label = format_tick(length_to_display(page_mm, self._unit), length_to_display(step_mm, self._unit))
+                painter.save()
+                painter.translate(11.0, y - 2.0)
+                painter.rotate(-90.0)
+                painter.drawText(QPointF(0.0, 0.0), label)
+                painter.restore()
+            page_mm += step_mm
         painter.restore()
 
     def _hit_stack(self, mm: QPointF) -> BoardStack | None:
