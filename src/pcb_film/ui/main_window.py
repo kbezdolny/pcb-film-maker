@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QAction, QKeyEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -24,10 +24,12 @@ from pcb_film.document import FilmDocument
 from pcb_film.export import FIT_TO_PAGE_REMINDER, export_pdf, print_document
 from pcb_film.gerber_load import GerberLoadError
 from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
+from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.ui.file_explorer import FileExplorer
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas
 
+PROJECT_FILTER = "PCB Film (*.pcbf)"
 GERBER_FILTER = (
     "CAM files (*.gbr *.gbl *.gtl *.gbs *.gts *.gbo *.gto *.gbp *.gtp "
     "*.gm1 *.gko *.drl *.xln *.exc *.ger);;All files (*.*)"
@@ -69,7 +71,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.document = FilmDocument()
         self._unit = "mm"
-        self.setWindowTitle("PCB Film")
+        self._project_path: Path | None = None
         self.resize(1400, 860)
 
         self.explorer = FileExplorer(self.document)
@@ -86,8 +88,11 @@ class MainWindow(QMainWindow):
         splitter.setSizes([280, 820, 300])
         self.setCentralWidget(splitter)
 
+        self._build_menus()
         self._build_toolbar()
         self._build_stack_shortcuts()
+        self.document.dirty_changed.connect(lambda _dirty: self._refresh_title())
+        self._refresh_title()
         # ShortcutOverride is offered to the focused widget, which inside a spin
         # box is its text field. That field does not claim Up or Down, so without
         # this the nudge shortcut would run instead of changing the number.
@@ -155,6 +160,34 @@ class MainWindow(QMainWindow):
         if self.document.redo():
             self._sync_paper_controls()
 
+    def _build_menus(self) -> None:
+        file_menu = self.menuBar().addMenu("File")
+        new_action = QAction("New", self)
+        new_action.setShortcut(QKeySequence.StandardKey.New)
+        new_action.triggered.connect(self._new_sheet)
+        open_action = QAction("Open", self)
+        open_action.setShortcut(QKeySequence.StandardKey.Open)
+        open_action.triggered.connect(self._open_project)
+        save_action = QAction("Save", self)
+        save_action.setShortcut(QKeySequence.StandardKey.Save)
+        save_action.triggered.connect(self._save)
+        save_as_action = QAction("Save As", self)
+        save_as_action.setShortcut(QKeySequence.StandardKey.SaveAs)
+        save_as_action.triggered.connect(self._save_as)
+        file_menu.addAction(new_action)
+        file_menu.addAction(open_action)
+        file_menu.addSeparator()
+        file_menu.addAction(save_action)
+        file_menu.addAction(save_as_action)
+
+        export_menu = self.menuBar().addMenu("Export")
+        pdf_action = QAction("Save PDF", self)
+        pdf_action.triggered.connect(self._save_pdf)
+        print_action = QAction("Print", self)
+        print_action.triggered.connect(self._print)
+        export_menu.addAction(pdf_action)
+        export_menu.addAction(print_action)
+
     def _build_toolbar(self) -> None:
         bar = QToolBar("Main")
         bar.setMovable(False)
@@ -190,14 +223,6 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.landscape_check)
 
         bar.addSeparator()
-        pdf_action = QAction("Save PDF", self)
-        pdf_action.triggered.connect(self._save_pdf)
-        bar.addAction(pdf_action)
-
-        print_action = QAction("Print", self)
-        print_action.triggered.connect(self._print)
-        bar.addAction(print_action)
-
         scale = QLabel("  Scale locked 1:1 mm")
         scale.setStyleSheet("color: #333; font-weight: 600;")
         bar.addWidget(scale)
@@ -279,6 +304,120 @@ class MainWindow(QMainWindow):
     def _new_stack(self) -> None:
         self.document.create_stack()
         self._add_files()
+
+    def _refresh_title(self) -> None:
+        name = "Untitled" if self._project_path is None else self._project_path.name
+        mark = "*" if self.document.is_dirty() else ""
+        self.setWindowTitle(f"{name}{mark} — PCB Film")
+
+    def _new_sheet(self) -> None:
+        if not self._confirm_discard():
+            return
+        self._project_path = None
+        self.document.new_sheet()
+        self._sync_paper_controls()
+        self.canvas.fit_sheet()
+        self._refresh_title()
+
+    def _open_project(self) -> None:
+        if not self._confirm_discard():
+            return
+        path, _selected = QFileDialog.getOpenFileName(self, "Open", "", PROJECT_FILTER)
+        if not path:
+            return
+        self.open_project(Path(path))
+
+    def open_project(self, path: Path) -> bool:
+        """Load a project. A file that cannot be read leaves the current sheet in place."""
+        try:
+            loaded = load_project(path)
+        except (ProjectFileError, OSError) as exc:
+            QMessageBox.warning(self, "Could not open", str(exc))
+            return False
+        self.document.replace_sheet(loaded.page, loaded.stacks, loaded.stack_serial)
+        self._project_path = Path(path)
+        self._sync_paper_controls()
+        self.canvas.fit_sheet()
+        self._refresh_title()
+        return True
+
+    def _save(self) -> bool:
+        if self._project_path is None:
+            return self._save_as()
+        if not self.document.is_dirty():
+            return True
+        return self._write_project(self._project_path)
+
+    def _save_as(self) -> bool:
+        suggested = "Untitled.pcbf" if self._project_path is None else str(self._project_path)
+        path = self._pick_save_path("Save As" if self._project_path is not None else "Save", suggested)
+        if path is None:
+            return False
+        return self._write_project(path)
+
+    def _pick_save_path(self, title: str, suggested: str) -> Path | None:
+        dialog = QFileDialog(self, title)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter(PROJECT_FILTER)
+        dialog.setDefaultSuffix("pcbf")
+        dialog.selectFile(suggested)
+        if not dialog.exec():
+            return None
+        chosen = dialog.selectedFiles()
+        if not chosen:
+            return None
+        path = Path(chosen[0])
+        if path.suffix.lower() != ".pcbf":
+            path = Path(f"{path}.pcbf")
+        return path
+
+    def _write_project(self, path: Path) -> bool:
+        try:
+            save_project(path, self.document)
+        except (OSError, ProjectFileError) as exc:
+            QMessageBox.warning(self, "Could not save", str(exc))
+            return False
+        self._project_path = path
+        self.document.mark_clean()
+        self._refresh_title()
+        return True
+
+    def _confirm_discard(self) -> bool:
+        """True when the window may replace the sheet. Cancel and a failed save stay put."""
+        if not self.document.is_dirty():
+            return True
+        name = "Untitled" if self._project_path is None else self._project_path.name
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("PCB Film")
+        box.setText(f"Save changes to {name}?")
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Save)
+        discard = box.button(QMessageBox.StandardButton.Discard)
+        if discard is not None:
+            discard.setText("Don't Save")
+        choice = box.exec()
+        if choice == QMessageBox.StandardButton.Discard:
+            return True
+        if choice == QMessageBox.StandardButton.Save:
+            return self._save()
+        return False
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        # The test suite closes dirty windows on the offscreen platform, where a
+        # dialog would wait forever. An interactive session still asks.
+        app = QApplication.instance()
+        if app is not None and app.platformName() == "offscreen":
+            event.accept()
+            return
+        if not self._confirm_discard():
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _save_pdf(self) -> None:
         path, _filter = QFileDialog.getSaveFileName(self, "Save film PDF", "film.pdf", "PDF (*.pdf)")

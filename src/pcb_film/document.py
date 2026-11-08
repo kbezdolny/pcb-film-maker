@@ -18,6 +18,7 @@ class FilmDocument(QObject):
     structure_changed = Signal()
     selection_changed = Signal()
     stack_clipboard_changed = Signal()
+    dirty_changed = Signal(bool)
 
     def __init__(self) -> None:
         super().__init__()
@@ -34,6 +35,9 @@ class FilmDocument(QObject):
         self._layer_clipboard: FilmLayer | None = None
         self._history: list[tuple] = []
         self._redo: list[tuple] = []
+        # The live sheet and the last save are the same point until an edit moves off it.
+        self._state_id = 0
+        self._saved_state_id = 0
         self._open_placement = False
         self._restoring = False
 
@@ -207,35 +211,68 @@ class FilmDocument(QObject):
         if coalesce_placement and self._open_placement:
             return False
         self._open_placement = coalesce_placement
-        self._history.append(self._capture())
+        self._history.append((self._state_id, self._capture()))
         self._redo.clear()
         if len(self._history) > _UNDO_LIMIT:
             del self._history[:-_UNDO_LIMIT]
+        self._move_state(self._state_id + 1)
         return True
 
     def discard_checkpoint(self) -> None:
-        if self._history:
-            self._history.pop()
+        if not self._history:
+            return
+        state_id, _snap = self._history.pop()
+        self._move_state(state_id)
 
     def undo(self) -> bool:
         if not self._history or self._restoring:
             return False
+        current_id = self._state_id
         current = self._capture()
-        snap = self._history.pop()
+        state_id, snap = self._history.pop()
         self._open_placement = False
+        self._redo.append((current_id, current))
+        self._move_state(state_id)
         self._apply(snap)
-        self._redo.append(current)
         return True
 
     def redo(self) -> bool:
         if not self._redo or self._restoring:
             return False
+        current_id = self._state_id
         current = self._capture()
-        snap = self._redo.pop()
+        state_id, snap = self._redo.pop()
         self._open_placement = False
+        self._history.append((current_id, current))
+        self._move_state(state_id)
         self._apply(snap)
-        self._history.append(current)
         return True
+
+    def is_dirty(self) -> bool:
+        return self._state_id != self._saved_state_id
+
+    def mark_clean(self) -> None:
+        """The sheet as it is now is what the project file holds."""
+        was = self.is_dirty()
+        self._saved_state_id = self._state_id
+        if was:
+            self.dirty_changed.emit(False)
+
+    def _move_state(self, state_id: int) -> None:
+        was = self.is_dirty()
+        self._state_id = state_id
+        if was != self.is_dirty():
+            self.dirty_changed.emit(self.is_dirty())
+
+    def _reset_undo(self) -> None:
+        was = self.is_dirty()
+        self._history.clear()
+        self._redo.clear()
+        self._open_placement = False
+        self._state_id = 0
+        self._saved_state_id = 0
+        if was:
+            self.dirty_changed.emit(False)
 
     def _apply(self, snap: tuple) -> None:
         self._restoring = True
@@ -546,6 +583,26 @@ class FilmDocument(QObject):
                 self._assign_selection([fallback.id], fallback.id, None, anchor=fallback.id)
             else:
                 self._assign_selection([], None, None, anchor=None)
+        self.notify_structure()
+        self.selection_changed.emit()
+
+    def new_sheet(self) -> None:
+        """Replace the window with a blank page. The clipboard stays."""
+        self.page = FilmPage()
+        self.stacks = []
+        self._stack_serial = 1
+        self._reset_undo()
+        self._assign_selection([], None, None, anchor=None)
+        self.notify_structure()
+        self.selection_changed.emit()
+
+    def replace_sheet(self, page: FilmPage, stacks: list[BoardStack], stack_serial: int) -> None:
+        """Open a project into this window. Undo of the previous sheet is dropped."""
+        self.page = page
+        self.stacks = list(stacks)
+        self._stack_serial = stack_serial
+        self._reset_undo()
+        self._assign_selection([], None, None, anchor=None)
         self.notify_structure()
         self.selection_changed.emit()
 

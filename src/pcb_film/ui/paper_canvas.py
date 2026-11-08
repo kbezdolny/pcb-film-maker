@@ -150,6 +150,12 @@ class PaperCanvas(QWidget):
         self._zoom = self._clamp_zoom(self._fit_zoom())
         self._pan = QPointF(24.0, 24.0)
 
+    def fit_sheet(self) -> None:
+        """Show the whole page again. A new or opened sheet has its own view."""
+        self._fitted = True
+        self._apply_fitted_zoom()
+        self.update()
+
     def _set_zoom(self, zoom: float, anchor_px: QPointF, anchor_mm: QPointF) -> None:
         self._zoom = self._clamp_zoom(zoom)
         mapped = self.view_transform().map(anchor_mm)
