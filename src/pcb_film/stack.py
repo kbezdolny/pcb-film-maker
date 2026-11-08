@@ -13,6 +13,7 @@ def clone_layer(layer: FilmLayer) -> FilmLayer:
         path=layer.path,
         role=layer.role,
         document=layer.document,
+        source_bytes=layer.source_bytes,
         visible=layer.visible,
         invert=layer.invert,
     )
