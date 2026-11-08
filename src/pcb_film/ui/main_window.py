@@ -4,13 +4,14 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt
-from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt
+from PySide6.QtGui import QAction, QCloseEvent, QDropEvent, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from pcb_film.document import FilmDocument
+from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
 from pcb_film.export import (
     FIT_TO_PAGE_REMINDER,
     ExportError,
@@ -39,7 +41,7 @@ from pcb_film.gerber_load import GerberLoadError
 from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.recent import RecentProjects
-from pcb_film.ui.file_explorer import FileExplorer
+from pcb_film.ui.file_explorer import ROLE_STACK, FileExplorer
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas
 from pcb_film.ui.start_page import StartPage
@@ -155,6 +157,7 @@ class MainWindow(QMainWindow):
         # ShortcutOverride is offered to the focused widget, which inside a spin
         # box is its text field. That field does not claim Up or Down, so without
         # this the nudge shortcut would run instead of changing the number.
+        # The same filter accepts file drops anywhere in this window.
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
@@ -207,6 +210,16 @@ class MainWindow(QMainWindow):
             and _inside_spin_box(watched)
         ):
             event.accept()
+            return True
+        if (
+            event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
+            and isinstance(event, QDropEvent)
+            and event.mimeData().hasUrls()
+            and self._drop_reaches_window(watched)
+        ):
+            if event.type() == QEvent.Type.Drop:
+                self._take_drop(event, watched)
+            event.acceptProposedAction()
             return True
         return super().eventFilter(watched, event)
 
@@ -755,6 +768,80 @@ class MainWindow(QMainWindow):
         if box.clickedButton() is remove:
             self._recent.remove(path)
             self._home.set_entries(self._recent.entries())
+
+    def _import_paths(
+        self,
+        paths: list[Path],
+        *,
+        stack_id: str | None = None,
+        place: QPointF | None = None,
+    ) -> None:
+        """Open projects, or import Gerber files onto the active sheet."""
+        kind = classify_paths(paths)
+        if kind is None:
+            return
+        if isinstance(kind, RejectedDrop):
+            QMessageBox.warning(self, "Could not import", kind.reason)
+            return
+        if isinstance(kind, ProjectDrop):
+            for path in kind.paths:
+                self.open_project(path)
+            return
+        assert isinstance(kind, GerberDrop)
+        created = self._active is None
+        if created:
+            self._new_sheet()
+            stack_id = None
+            place = None
+        try:
+            if stack_id:
+                self.document.add_files(list(kind.paths), stack_id=stack_id)
+            else:
+                stack = self.document.add_files(list(kind.paths), new_stack=True)
+                if place is not None:
+                    stack.x_mm = place.x()
+                    stack.y_mm = place.y()
+                    self.document.notify_changed()
+        except GerberLoadError as exc:
+            QMessageBox.warning(self, "Could not import", str(exc))
+
+    def _take_drop(self, event: QDropEvent, watched: QObject) -> None:
+        paths = []
+        for url in event.mimeData().urls():
+            local = url.toLocalFile()
+            if local:
+                paths.append(Path(local))
+        stack_id, place = self._drop_target(watched, event)
+        self._import_paths(paths, stack_id=stack_id, place=place)
+
+    def _drop_target(self, watched: QObject, event: QDropEvent) -> tuple[str | None, QPointF | None]:
+        if self._active is None or not isinstance(watched, QWidget):
+            return None, None
+        global_pos = watched.mapToGlobal(event.position().toPoint())
+        if self.canvas.isVisible():
+            local = self.canvas.mapFromGlobal(global_pos)
+            if self.canvas.rect().contains(local):
+                return None, self.canvas.mm_from_widget(local)
+        viewport = self.explorer.list.viewport()
+        if self.explorer.isVisible():
+            local = viewport.mapFromGlobal(global_pos)
+            if viewport.rect().contains(local):
+                item = self.explorer.list.itemAt(local)
+                if item is not None:
+                    stack_id = item.data(ROLE_STACK)
+                    if isinstance(stack_id, str):
+                        return stack_id, None
+        return None, None
+
+    def _drop_reaches_window(self, watched: QObject) -> bool:
+        widget = watched if isinstance(watched, QWidget) else None
+        while widget is not None:
+            if isinstance(widget, QDialog):
+                return False
+            if widget is self:
+                return True
+            widget = widget.parentWidget()
+        return False
 
 
 def _recent_store() -> RecentProjects:

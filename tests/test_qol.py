@@ -4,16 +4,21 @@ import re
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings, QSize
+from PySide6.QtCore import QPointF, QSettings, QSize
 from PySide6.QtGui import QImage, QImageReader
 
 from pcb_film.align import Span, snap_span
 from pcb_film.document import FilmDocument
+from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
 from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
 from pcb_film.page import MM_PER_INCH
 from pcb_film.recent import RecentProjects
 from pcb_film.rulers import is_major, minor_step
 from pcb_film.ui.main_window import MainWindow
+
+
+def _settings(tmp_path: Path) -> QSettings:
+    return QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat)
 
 
 def test_snap_meets_an_opposite_side_and_ignores_a_far_one() -> None:
@@ -63,6 +68,36 @@ def test_minor_step_grows_as_the_pixels_shrink() -> None:
     assert not is_major(9.0, 1.0)
 
 
+def test_recent_list_keeps_ten_unique_paths_newest_first(tmp_path: Path) -> None:
+    recent = RecentProjects(_settings(tmp_path))
+    for index in range(12):
+        recent.remember(tmp_path / f"board-{index}.pcbf")
+    entries = recent.entries()
+    assert len(entries) == 10
+    assert entries[0].path.name == "board-11.pcbf"
+    assert entries[-1].path.name == "board-2.pcbf"
+    recent.remember(tmp_path / "board-5.pcbf")
+    names = [entry.path.name for entry in recent.entries()]
+    assert names[0] == "board-5.pcbf"
+    assert names.count("board-5.pcbf") == 1
+    recent.remove(tmp_path / "board-5.pcbf")
+    assert "board-5.pcbf" not in [entry.path.name for entry in recent.entries()]
+    recent.clear()
+    assert recent.entries() == []
+
+
+def test_drop_kinds() -> None:
+    assert classify_paths([]) is None
+    projects = classify_paths([Path("a.pcbf"), Path("b.PCBF")])
+    assert isinstance(projects, ProjectDrop)
+    assert len(projects.paths) == 2
+    gerbers = classify_paths([Path("notes.zip"), Path("a.gbr"), Path("b.drl")])
+    assert isinstance(gerbers, GerberDrop)
+    assert [path.name for path in gerbers.paths] == ["a.gbr", "b.drl"]
+    mixed = classify_paths([Path("a.pcbf"), Path("a.gbr")])
+    assert isinstance(mixed, RejectedDrop)
+
+
 def test_png_and_jpeg_are_600_dpi_and_svg_is_millimetres(qapp, tmp_path: Path) -> None:
     del qapp
     doc = FilmDocument()
@@ -105,28 +140,6 @@ def test_oversized_raster_writes_nothing(qapp, tmp_path: Path) -> None:
     assert not dest.exists()
 
 
-def _settings(tmp_path: Path) -> QSettings:
-    return QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat)
-
-
-def test_recent_list_keeps_ten_unique_paths_newest_first(tmp_path: Path) -> None:
-    recent = RecentProjects(_settings(tmp_path))
-    for index in range(12):
-        recent.remember(tmp_path / f"board-{index}.pcbf")
-    entries = recent.entries()
-    assert len(entries) == 10
-    assert entries[0].path.name == "board-11.pcbf"
-    assert entries[-1].path.name == "board-2.pcbf"
-    recent.remember(tmp_path / "board-5.pcbf")
-    names = [entry.path.name for entry in recent.entries()]
-    assert names[0] == "board-5.pcbf"
-    assert names.count("board-5.pcbf") == 1
-    recent.remove(tmp_path / "board-5.pcbf")
-    assert "board-5.pcbf" not in [entry.path.name for entry in recent.entries()]
-    recent.clear()
-    assert recent.entries() == []
-
-
 def test_launch_shows_the_start_page_and_closing_returns_there(qapp, tmp_path: Path) -> None:
     del qapp
     recent = RecentProjects(_settings(tmp_path))
@@ -144,4 +157,44 @@ def test_launch_shows_the_start_page_and_closing_returns_there(qapp, tmp_path: P
     window._close_tab(0)
     assert window.tabs.count() == 0
     assert window.windowTitle() == "PCB Film"
+    window.close()
+
+
+def test_gerber_drop_adds_to_a_stack_or_places_a_new_one(qapp, fixture_dir: Path, tmp_path: Path) -> None:
+    del qapp
+    window = MainWindow(RecentProjects(_settings(tmp_path)))
+    copper = fixture_dir / "board-F_Cu.gbr"
+    edge = fixture_dir / "board-Edge_Cuts.gbr"
+    window._import_paths([copper, edge], place=QPointF(4.0, 6.0))
+    assert window.tabs.count() == 1
+    assert len(window.document.stacks) == 1
+    assert len(window.document.stacks[0].layers) == 2
+    # The start page has no paper yet, so the new stack uses the usual stagger.
+    assert window.document.stacks[0].x_mm == pytest.approx(10.0)
+    assert window.document.stacks[0].y_mm == pytest.approx(10.0)
+
+    window._import_paths([copper], place=QPointF(40.0, 55.0))
+    assert len(window.document.stacks) == 2
+    assert window.document.stacks[1].x_mm == pytest.approx(40.0)
+    assert window.document.stacks[1].y_mm == pytest.approx(55.0)
+
+    stack_id = window.document.stacks[0].id
+    window._import_paths([fixture_dir / "board.drl"], stack_id=stack_id)
+    assert len(window.document.stacks) == 2
+    assert len(window.document.stacks[0].layers) == 3
+    window.close()
+
+
+def test_mixed_drop_imports_nothing(qapp, fixture_dir: Path, tmp_path: Path, monkeypatch) -> None:
+    del qapp
+    window = MainWindow(RecentProjects(_settings(tmp_path)))
+    window._new_sheet()
+    messages: list[tuple] = []
+    monkeypatch.setattr(
+        "pcb_film.ui.main_window.QMessageBox.warning",
+        lambda *args, **kwargs: messages.append(args),
+    )
+    window._import_paths([tmp_path / "sheet.pcbf", fixture_dir / "board-F_Cu.gbr"])
+    assert window.document.stacks == []
+    assert messages
     window.close()
