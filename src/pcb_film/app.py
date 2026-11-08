@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from pcb_film.ui.main_window import MainWindow
+from pcb_film.ui.pointing_hand import install_pointing_hand
 
 
 class StartupError(Exception):
@@ -33,10 +34,12 @@ def main() -> None:
         project = project_argument(sys.argv)
     except StartupError as exc:
         app = QApplication(sys.argv)
+        install_pointing_hand(app)
         QMessageBox.warning(None, "PCB Film", str(exc))
         raise SystemExit(1) from exc
 
     app = QApplication(sys.argv)
+    install_pointing_hand(app)
     app.setApplicationName("PCB Film")
     window = MainWindow()
     window.show()

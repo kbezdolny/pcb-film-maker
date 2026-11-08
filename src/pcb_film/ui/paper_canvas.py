@@ -395,6 +395,7 @@ class PaperCanvas(QWidget):
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return
+        self._hover_cursor(event.position().toPoint())
         mm = self.mm_from_widget(event.position().toPoint())
         hit = self._hit_stack(mm)
         ctrl, shift = self._click_modifiers(event)
@@ -442,6 +443,7 @@ class PaperCanvas(QWidget):
             self.update()
             return
         if not self._drag_armed:
+            self._hover_cursor(self._pointer)
             self.update()
             return
         delta_px = event.position().toPoint() - self._drag_origin
@@ -475,7 +477,7 @@ class PaperCanvas(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.MiddleButton:
             self._panning = False
-            self.unsetCursor()
+            self._hover_cursor(event.position().toPoint())
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return
@@ -499,12 +501,24 @@ class PaperCanvas(QWidget):
         self._guide_x = None
         self._guide_y = None
         self._gap_guides = []
+        self._hover_cursor(event.position().toPoint())
         self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: ANN001, N802
         self._pointer = None
+        if not self._panning and self.cursor().shape() == Qt.CursorShape.PointingHandCursor:
+            self.unsetCursor()
         self.update()
         super().leaveEvent(event)
+
+    def _hover_cursor(self, pos: QPoint) -> None:
+        """A stack can be clicked. Panning keeps the closed hand it already set."""
+        if self._panning:
+            return
+        if self._hit_stack(self.mm_from_widget(pos)) is not None:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.unsetCursor()
 
     def _click_modifiers(self, event: QMouseEvent) -> tuple[bool, bool]:
         flags = event.modifiers()

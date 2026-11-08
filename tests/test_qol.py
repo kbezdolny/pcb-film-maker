@@ -4,9 +4,10 @@ import re
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPointF, QSettings, QSize, Qt
-from PySide6.QtGui import QImage, QImageReader
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, QSize, Qt
+from PySide6.QtGui import QImage, QImageReader, QMouseEvent
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from pcb_film.align import Span, locked_delta, snap_gaps, snap_move, snap_span
 from pcb_film.document import FilmDocument
@@ -245,6 +246,136 @@ def test_launch_shows_the_start_page_and_closing_returns_there(qapp, tmp_path: P
     window._close_tab(0)
     assert window.tabs.count() == 0
     assert window.windowTitle() == "PCB Film"
+    window.close()
+
+
+def _pointer(widget, pos: QPoint, kind: QEvent.Type, button: Qt.MouseButton) -> None:
+    buttons = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else button
+    QApplication.sendEvent(
+        widget,
+        QMouseEvent(
+            kind,
+            QPointF(pos),
+            QPointF(widget.mapToGlobal(pos)),
+            button,
+            buttons,
+            Qt.KeyboardModifier.NoModifier,
+        ),
+    )
+
+
+def _move(widget, pos: QPoint) -> None:
+    _pointer(widget, pos, QEvent.Type.MouseMove, Qt.MouseButton.NoButton)
+
+
+def test_pointing_hand_follows_clickable_controls(qapp, fixture_dir: Path, tmp_path: Path) -> None:
+    hand = Qt.CursorShape.PointingHandCursor
+    arrow = Qt.CursorShape.ArrowCursor
+    window = MainWindow(RecentProjects(_settings(tmp_path)))
+    window.resize(1200, 800)
+    window.show()
+    qapp.processEvents()
+
+    buttons = {button.text(): button for button in window._home.findChildren(QPushButton)}
+    buttons["New"].ensurePolished()
+    buttons["Open"].ensurePolished()
+    assert buttons["New"].cursor().shape() == hand
+    assert buttons["Open"].cursor().shape() == hand
+
+    path = tmp_path / "front.pcbf"
+    path.write_bytes(b"")
+    window._home.set_entries([RecentEntry(path, "2026-11-08T18:40:00")])
+    qapp.processEvents()
+    recent = window._home._list
+    _move(recent.viewport(), recent.visualItemRect(recent.item(0)).center())
+    assert recent.viewport().cursor().shape() == hand
+
+    bar = window.menuBar()
+    _move(bar, QPoint(bar.width() - 4, max(0, bar.height() // 2)))
+    assert bar.cursor().shape() == arrow
+    file_menu = bar.actions()[0].menu()
+    assert file_menu is not None
+    _move(bar, bar.actionGeometry(bar.actions()[0]).center())
+    assert bar.cursor().shape() == hand
+    file_menu.show()
+    qapp.processEvents()
+    save = next(action for action in file_menu.actions() if action.text() == "Save")
+    new = next(action for action in file_menu.actions() if action.text() == "New")
+    _move(file_menu, file_menu.actionGeometry(save).center())
+    assert file_menu.cursor().shape() == arrow
+    _move(file_menu, file_menu.actionGeometry(new).center())
+    assert file_menu.cursor().shape() == hand
+    file_menu.close()
+
+    window._new_sheet()
+    qapp.processEvents()
+    window.explorer.new_stack_button.ensurePolished()
+    assert window.explorer.new_stack_button.cursor().shape() == hand
+    window.preset_combo.ensurePolished()
+    assert window.preset_combo.cursor().shape() == hand
+    assert window.preset_combo.view().viewport().cursor().shape() == hand
+    window.landscape_check.ensurePolished()
+    assert window.landscape_check.cursor().shape() == hand
+    window.width_spin.ensurePolished()
+    assert window.width_spin.cursor().shape() == arrow
+    assert window.width_spin.lineEdit() is not None
+    assert window.width_spin.lineEdit().cursor().shape() == Qt.CursorShape.IBeamCursor
+
+    window.preset_combo.setCurrentText("Custom")
+    assert window.width_spin.cursor().shape() == hand
+    assert window.width_spin.lineEdit().cursor().shape() == Qt.CursorShape.IBeamCursor
+    assert window.landscape_check.cursor().shape() == arrow
+
+    tabs = window.tabs
+    _move(tabs, tabs.tabRect(0).center())
+    assert tabs.cursor().shape() == hand
+    idle = QPoint(tabs.width() - 2, tabs.tabRect(0).center().y())
+    assert tabs.tabAt(idle) < 0
+    _move(tabs, idle)
+    assert tabs.cursor().shape() == arrow
+
+    window.document.create_stack()
+    qapp.processEvents()
+    listing = window.explorer.list
+    _move(listing.viewport(), listing.visualItemRect(listing.item(0)).center())
+    assert listing.viewport().cursor().shape() == hand
+    _move(listing.viewport(), listing.visualItemRect(listing.item(1)).center())
+    assert listing.viewport().cursor().shape() == arrow
+
+    window.inspector.visible_check.ensurePolished()
+    assert window.inspector.visible_check.cursor().shape() == arrow
+    window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    qapp.processEvents()
+    assert window.inspector.visible_check.cursor().shape() == hand
+
+    canvas = window.canvas
+    stack = window.document.stacks[-1]
+    inside = canvas.view_transform().map(QPointF(stack.x_mm + 2.0, stack.y_mm + 2.0)).toPoint()
+    assert canvas.rect().contains(inside)
+    _move(canvas, inside)
+    assert canvas.cursor().shape() == hand
+    _move(canvas, QPoint(2, 2))
+    assert canvas.cursor().shape() == arrow
+    _move(canvas, inside)
+    _pointer(canvas, inside, QEvent.Type.MouseButtonPress, Qt.MouseButton.MiddleButton)
+    assert canvas.cursor().shape() == Qt.CursorShape.ClosedHandCursor
+    shifted = inside + QPoint(12, 4)
+    _move(canvas, shifted)
+    assert canvas.cursor().shape() == Qt.CursorShape.ClosedHandCursor
+    _pointer(canvas, shifted, QEvent.Type.MouseButtonRelease, Qt.MouseButton.MiddleButton)
+    on_stack = canvas._hit_stack(canvas.mm_from_widget(shifted)) is not None
+    assert canvas.cursor().shape() == (hand if on_stack else arrow)
+
+    box = QMessageBox(window)
+    box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+    yes = box.button(QMessageBox.StandardButton.Yes)
+    assert yes is not None
+    yes.setEnabled(False)
+    yes.ensurePolished()
+    assert yes.cursor().shape() == arrow
+    yes.setEnabled(True)
+    assert yes.cursor().shape() == hand
+    box.close()
     window.close()
 
 

@@ -44,6 +44,7 @@ from pcb_film.recent import RecentProjects
 from pcb_film.ui.file_explorer import ROLE_STACK, FileExplorer
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas
+from pcb_film.ui.pointing_hand import install_pointing_hand
 from pcb_film.ui.start_page import StartPage
 
 PROJECT_FILTER = "PCB Film (*.pcbf)"
@@ -100,6 +101,7 @@ def _inside_spin_box(watched: QObject) -> bool:
 class MainWindow(QMainWindow):
     def __init__(self, recent: RecentProjects | None = None) -> None:
         super().__init__()
+        install_pointing_hand()
         self._unit = "mm"
         self._token = 0
         self._guard = False
