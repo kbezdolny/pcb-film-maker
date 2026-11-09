@@ -117,6 +117,7 @@ def _arm(widget: QTabBar | QMenu | QMenuBar) -> None:
         return
     widget.setProperty(_ARMED, True)
     widget.setMouseTracking(True)
+    # Show can re-enter while the filter object is still being built.
     widget.installEventFilter(_BarCursor(widget))
 
 
@@ -134,21 +135,22 @@ class _BarCursor(QObject):
     """Hand over a tab or an enabled menu item. The rest of the bar stays an arrow."""
 
     def __init__(self, widget: QTabBar | QMenu | QMenuBar) -> None:
-        super().__init__(widget)
         self._widget = widget
+        super().__init__(widget)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         del watched
-        if _quitting or not _alive(self._widget):
+        widget = getattr(self, "_widget", None)
+        if widget is None or _quitting or not _alive(widget):
             return False
         kind = event.type()
         if kind == QEvent.Type.Leave:
-            _show_hand(self._widget, False)
+            _show_hand(widget, False)
             return False
         pos = _event_pos(event)
         if pos is None:
             return False
-        _show_hand(self._widget, _hot(self._widget, pos))
+        _show_hand(widget, _hot(widget, pos))
         return False
 
 

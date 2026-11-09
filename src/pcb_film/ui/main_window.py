@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QTabBar,
     QToolBar,
     QToolButton,
+    QVBoxLayout,
     QWidget,
     QWidgetAction,
 )
@@ -54,6 +55,8 @@ GERBER_FILTER = (
     "CAM files (*.gbr *.gbl *.gtl *.gbs *.gts *.gbo *.gto *.gbp *.gtp "
     "*.gm1 *.gko *.drl *.xln *.exc *.ger);;All files (*.*)"
 )
+# The inspector opens at this width. The user can still drag the edge.
+_INSPECTOR_WIDTH = 300
 # Arrow keys slide the selection. Shift is for lining a board up, not for crossing the sheet.
 _NUDGE_STEP_MM = 1.0
 _NUDGE_FINE_STEP_MM = 0.1
@@ -149,16 +152,6 @@ class MainWindow(QMainWindow):
         self.canvas = PaperCanvas(idle)
         self.inspector = Inspector(idle)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(self.explorer)
-        splitter.addWidget(self.canvas)
-        splitter.addWidget(self.inspector)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setStretchFactor(2, 0)
-        splitter.setSizes([280, 820, 300])
-        self._workspace = splitter
-
         self._home = StartPage()
         self._home.new_requested.connect(self._new_sheet)
         self._home.open_requested.connect(self._open_project)
@@ -166,7 +159,6 @@ class MainWindow(QMainWindow):
         self._home.project_removed.connect(self._forget_recent)
         self._pages = QStackedWidget()
         self._pages.addWidget(self._home)
-        self._pages.addWidget(self._workspace)
 
         self.tabs = QTabBar()
         self.tabs.setDocumentMode(True)
@@ -185,11 +177,11 @@ class MainWindow(QMainWindow):
         sheets.setFloatable(False)
         sheets.addWidget(self.tabs)
         self._sheet_bar = sheets
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, sheets)
-        self.setCentralWidget(self._pages)
 
         self._build_menus()
         self._build_toolbar()
+        self._compose_workspace()
+        self.setCentralWidget(self._pages)
         self._build_stack_shortcuts()
         # ShortcutOverride is offered to the focused widget, which inside a spin
         # box is its text field. That field does not claim Up or Down, so without
@@ -316,13 +308,38 @@ class MainWindow(QMainWindow):
         export_menu.addAction(svg_action)
         self._export_actions = (pdf_action, print_action, png_action, jpeg_action, svg_action)
 
+    def _compose_workspace(self) -> None:
+        """Open sheets, then the file list and paper. The inspector spans all of that."""
+        panes = QSplitter(Qt.Orientation.Horizontal)
+        panes.addWidget(self.explorer)
+        panes.addWidget(self.canvas)
+        panes.setStretchFactor(0, 0)
+        panes.setStretchFactor(1, 1)
+        panes.setSizes([280, 820])
+
+        left = QWidget()
+        column = QVBoxLayout(left)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self._sheet_bar)
+        column.addWidget(self._paper_bar)
+        column.addWidget(panes, 1)
+
+        workspace = QSplitter(Qt.Orientation.Horizontal)
+        workspace.addWidget(left)
+        workspace.addWidget(self.inspector)
+        workspace.setStretchFactor(0, 1)
+        workspace.setStretchFactor(1, 0)
+        workspace.setSizes([1100, _INSPECTOR_WIDTH])
+        self.inspector.setMinimumWidth(240)
+        self._workspace = workspace
+        self._pages.addWidget(workspace)
+
     def _build_toolbar(self) -> None:
-        # The sheet tabs stay on the row under the menus. Paper starts the next row.
-        self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
+        # Paper stays under the open sheets, and stops at the right sidebar.
         bar = QToolBar("Main")
         bar.setObjectName("Main")
         bar.setMovable(False)
-        self.addToolBar(bar)
 
         bar.addWidget(QLabel(" Paper "))
         self.preset_combo = QComboBox()
@@ -659,8 +676,6 @@ class MainWindow(QMainWindow):
             self._show_home()
             return
         self._pages.setCurrentWidget(self._workspace)
-        self._sheet_bar.setVisible(True)
-        self._paper_bar.setVisible(True)
         self._sync_sheet_actions(True)
         self.explorer.set_document(sheet.document, sheet.collapsed)
         self.canvas.set_document(sheet.document)
@@ -674,8 +689,6 @@ class MainWindow(QMainWindow):
     def _show_home(self) -> None:
         self._home.set_entries(self._recent.entries())
         self._pages.setCurrentWidget(self._home)
-        self._sheet_bar.setVisible(False)
-        self._paper_bar.setVisible(False)
         self._sync_sheet_actions(False)
         self.setWindowTitle("PCB Film")
 

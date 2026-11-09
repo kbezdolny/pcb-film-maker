@@ -5,8 +5,7 @@ import struct
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox, QToolBar
+from PySide6.QtWidgets import QApplication, QMessageBox, QToolBar, QWidget
 
 from pcb_film.app import StartupError, project_argument
 from pcb_film.document import FilmDocument
@@ -386,8 +385,42 @@ def test_save_pdf_and_print_live_in_the_file_menu(qapp) -> None:
     assert "Print" not in labels
     sheets = window.findChild(QToolBar, "Sheets")
     assert sheets is not None
-    assert window.toolBarArea(sheets) == Qt.ToolBarArea.TopToolBarArea
-    assert window.toolBarBreak(toolbar)
+    window.close()
+
+
+def test_workspace_keeps_the_right_sidebar_full_height(qapp) -> None:
+    """Open sheets stay left of a sidebar that runs the full workspace height."""
+    del qapp
+    window = MainWindow()
+    window.resize(1400, 860)
+    window.show()
+    assert not window.inspector.isVisible()
+    window._new_sheet()
+    app = QApplication.instance()
+    assert app is not None
+    app.processEvents()
+
+    def _top_left(widget: QWidget):
+        return widget.mapTo(window, widget.rect().topLeft())
+
+    def _bottom_right(widget: QWidget):
+        return widget.mapTo(window, widget.rect().bottomRight())
+
+    paper = window.findChild(QToolBar, "Main")
+    sheets = window.findChild(QToolBar, "Sheets")
+    assert paper is not None and sheets is not None
+    assert abs(_top_left(window.inspector).y() - _top_left(sheets).y()) <= 4
+    assert _bottom_right(window.inspector).y() >= _bottom_right(window.canvas).y() - 4
+    assert window.width() - _bottom_right(window.inspector).x() <= 8
+    assert _bottom_right(sheets).x() <= _top_left(window.inspector).x() + 8
+    assert _top_left(paper).y() >= _bottom_right(window.tabs).y() - 2
+    assert _top_left(window.explorer).y() >= _bottom_right(paper).y() - 2
+    assert _bottom_right(paper).x() <= _top_left(window.inspector).x() + 8
+    assert _top_left(window.explorer).x() < _top_left(window.canvas).x()
+    assert _bottom_right(window.canvas).x() <= _top_left(window.inspector).x() + 8
+    window._close_tab(0)
+    app.processEvents()
+    assert not window.inspector.isVisible()
     window.close()
 
 
