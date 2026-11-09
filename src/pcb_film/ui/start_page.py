@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QSizePolicy,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -50,31 +51,51 @@ class _ElidingLabel(QLabel):
 
 
 class _RecentRow(QWidget):
-    """Filename and time on one line, the folder underneath."""
+    """The name and folder stack on the left. The time and the cross sit in the middle of that pair."""
+
+    remove_requested = Signal()
 
     def __init__(self, name: str, when: str, folder: str, *, missing: bool) -> None:
         super().__init__()
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         ink = _MISSING if missing else "palette(window-text)"
         muted = _MISSING if missing else _MUTED
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(2)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(10, 8, 4, 8)
+        outer.setSpacing(8)
 
-        top = QHBoxLayout()
-        top.setSpacing(16)
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(2)
         self._name = _ElidingLabel(name, Qt.TextElideMode.ElideRight)
         self._name.setStyleSheet(f"font-weight: 600; color: {ink}; background: transparent;")
+        self._path = _ElidingLabel(folder, Qt.TextElideMode.ElideMiddle)
+        self._path.setStyleSheet(f"color: {muted}; background: transparent;")
+        text.addWidget(self._name)
+        text.addWidget(self._path)
+        outer.addLayout(text, 1)
+
         self._when = QLabel(when)
         self._when.setStyleSheet(f"color: {muted}; background: transparent;")
         self._when.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        top.addWidget(self._name, 1)
-        top.addWidget(self._when, 0)
-        layout.addLayout(top)
+        outer.addWidget(self._when, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self._path = _ElidingLabel(folder, Qt.TextElideMode.ElideMiddle)
-        self._path.setStyleSheet(f"color: {muted}; background: transparent;")
-        layout.addWidget(self._path)
+        self._remove = QToolButton()
+        self._remove.setText("×")
+        self._remove.setAutoRaise(True)
+        self._remove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._remove.setToolTip("Remove from recent")
+        self._remove.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._remove.setStyleSheet(
+            "QToolButton { border: none; background: transparent; color: #6a6a6a; font-size: 16px; padding: 0 4px; }"
+            "QToolButton:hover { color: palette(window-text); }"
+        )
+        self._remove.clicked.connect(self.remove_requested.emit)
+        outer.addWidget(self._remove, 0, Qt.AlignmentFlag.AlignVCenter)
+        # The words pass the click to this row, and the list opens the project.
+        # The cross keeps its own click.
+        for label in (self._name, self._when, self._path):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setStyleSheet("background: transparent;")
 
 
@@ -82,6 +103,7 @@ class StartPage(QWidget):
     new_requested = Signal()
     open_requested = Signal()
     project_chosen = Signal(str)
+    project_removed = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -159,6 +181,7 @@ class StartPage(QWidget):
             item.setSizeHint(QSize(10, max(row.sizeHint().height(), 48)))
             self._list.addItem(item)
             self._list.setItemWidget(item, row)
+            row.remove_requested.connect(lambda item=item: self._remove(item))
         self._fit_list()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
@@ -199,3 +222,8 @@ class StartPage(QWidget):
         path = item.data(Qt.ItemDataRole.UserRole)
         if isinstance(path, str) and path:
             self.project_chosen.emit(path)
+
+    def _remove(self, item: QListWidgetItem) -> None:
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(path, str) and path:
+            self.project_removed.emit(path)

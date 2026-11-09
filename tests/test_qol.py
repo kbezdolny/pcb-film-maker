@@ -379,6 +379,54 @@ def test_pointing_hand_follows_clickable_controls(qapp, fixture_dir: Path, tmp_p
     window.close()
 
 
+def test_cross_removes_one_recent_project(qapp, tmp_path: Path, monkeypatch) -> None:
+    older = tmp_path / "older.pcbf"
+    newer = tmp_path / "newer.pcbf"
+    older.write_bytes(b"")
+    newer.write_bytes(b"")
+    recent = RecentProjects(_settings(tmp_path))
+    recent.remember(older)
+    recent.remember(newer)
+    window = MainWindow(recent)
+    window.resize(900, 700)
+    window.show()
+    qapp.processEvents()
+    opened: list[Path] = []
+    monkeypatch.setattr(window, "open_project", lambda path: opened.append(Path(path)))
+
+    row = window._home._list.itemWidget(window._home._list.item(0))
+    assert row._name._full == "newer.pcbf"
+    QTest.mouseClick(row, Qt.MouseButton.LeftButton)
+    assert opened == [newer]
+    opened.clear()
+    QTest.mouseClick(row._remove, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert [entry.path.name for entry in recent.entries()] == ["older.pcbf"]
+    assert window._home._list.count() == 1
+    assert opened == []
+
+    def menu_row(name: str):
+        window._fill_recent_menu()
+        window._recent_menu.show()
+        qapp.processEvents()
+        return next(
+            action.defaultWidget()
+            for action in window._recent_menu.actions()
+            if action.defaultWidget() is not None and action.defaultWidget()._name.text() == name
+        )
+
+    QTest.mouseClick(menu_row("older.pcbf"), Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert opened == [older]
+
+    QTest.mouseClick(menu_row("older.pcbf")._remove, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert recent.entries() == []
+    assert window._home._list.count() == 0
+    assert opened == [older]
+    window.close()
+
+
 def test_start_page_centers_a_narrow_recent_list(qapp, tmp_path: Path) -> None:
     path = tmp_path / "front.pcbf"
     path.write_bytes(b"")
@@ -402,6 +450,9 @@ def test_start_page_centers_a_narrow_recent_list(qapp, tmp_path: Path) -> None:
     assert row._name._full == "front.pcbf"
     assert row._path._full == str(path.parent)
     assert row._when.text()
+    when_y = row._when.mapTo(row, row._when.rect().center()).y()
+    cross_y = row._remove.mapTo(row, row._remove.rect().center()).y()
+    assert when_y == pytest.approx(cross_y, abs=1)
     gone = page._list.itemWidget(page._list.item(1))
     assert gone._name._full == "gone.pcbf (missing)"
 

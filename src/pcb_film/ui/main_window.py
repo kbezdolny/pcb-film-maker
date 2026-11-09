@@ -4,7 +4,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDropEvent, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTabBar,
     QToolBar,
+    QToolButton,
     QWidget,
+    QWidgetAction,
 )
 
 from pcb_film.document import FilmDocument
@@ -89,6 +91,38 @@ class _OpenSheet:
     collapsed: set[str] = field(default_factory=set)
 
 
+class _RecentMenuRow(QWidget):
+    """One Open Recent line: the file name opens it, the cross forgets it."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        self._suppress_open = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 2, 4, 2)
+        layout.setSpacing(8)
+        self._name = QLabel(label)
+        self._name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._remove = QToolButton()
+        self._remove.setText("×")
+        self._remove.setAutoRaise(True)
+        self._remove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._remove.setToolTip("Remove from recent")
+        self._remove.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._remove.setStyleSheet(
+            "QToolButton { border: none; background: transparent; color: #6a6a6a; font-size: 16px; padding: 0 4px; }"
+            "QToolButton:hover { color: palette(window-text); }"
+        )
+        # Press happens before the menu would treat the click as opening the file.
+        self._remove.pressed.connect(self._mark_remove)
+        layout.addWidget(self._name, 1)
+        layout.addWidget(self._remove, 0)
+        self.setStyleSheet("background: transparent;")
+
+    def _mark_remove(self) -> None:
+        self._suppress_open = True
+
+
 def _inside_spin_box(watched: QObject) -> bool:
     widget = watched if isinstance(watched, QWidget) else None
     while widget is not None:
@@ -129,6 +163,7 @@ class MainWindow(QMainWindow):
         self._home.new_requested.connect(self._new_sheet)
         self._home.open_requested.connect(self._open_project)
         self._home.project_chosen.connect(self._open_recent_text)
+        self._home.project_removed.connect(self._forget_recent)
         self._pages = QStackedWidget()
         self._pages.addWidget(self._home)
         self._pages.addWidget(self._workspace)
@@ -729,8 +764,13 @@ class MainWindow(QMainWindow):
             label = entry.path.name
             if not entry.path.is_file():
                 label += " (missing)"
-            action = self._recent_menu.addAction(label)
-            action.triggered.connect(lambda _checked=False, path=str(entry.path): self._open_recent_text(path))
+            path = str(entry.path)
+            action = QWidgetAction(self._recent_menu)
+            row = _RecentMenuRow(label)
+            row._remove.clicked.connect(lambda _checked=False, path=path: self._forget_recent(path))
+            action.setDefaultWidget(row)
+            action.triggered.connect(lambda _checked=False, path=path, row=row: self._open_recent_row(path, row))
+            self._recent_menu.addAction(action)
         self._recent_menu.addSeparator()
         clear = self._recent_menu.addAction("Clear Recent")
         clear.setEnabled(bool(entries))
@@ -747,7 +787,22 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         self._recent.clear()
+        self._show_recent()
+
+    def _forget_recent(self, path: str) -> None:
+        """Drop one project from the recent list. The click that asked is still on its button."""
+        self._recent.remove(Path(path))
+        QTimer.singleShot(0, self._show_recent)
+
+    def _show_recent(self) -> None:
         self._home.set_entries(self._recent.entries())
+        if self._recent_menu.isVisible():
+            self._fill_recent_menu()
+
+    def _open_recent_row(self, path: str, row: _RecentMenuRow) -> None:
+        if row._suppress_open:
+            return
+        self._open_recent_text(path)
 
     def _open_recent_text(self, path: str) -> None:
         self._open_recent(Path(path))
