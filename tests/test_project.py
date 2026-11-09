@@ -367,20 +367,22 @@ def test_closing_the_last_sheet_returns_to_the_start_page(qapp, monkeypatch: pyt
     window.close()
 
 
-def test_save_pdf_and_print_live_in_the_export_menu(qapp) -> None:
+def test_save_pdf_and_print_live_in_the_file_menu(qapp) -> None:
     del qapp
     window = MainWindow()
     window._new_sheet()
     menus = {action.text(): action.menu() for action in window.menuBar().actions()}
-    assert list(menus) == ["File", "Export"]
-    file_labels = [action.text() for action in menus["File"].actions() if not action.isSeparator()]
-    export_labels = [action.text() for action in menus["Export"].actions()]
-    assert file_labels == ["New", "Open", "Open Recent", "Save", "Save As", "Close"]
-    assert export_labels == ["Save PDF", "Print", "Save PNG", "Save JPEG", "Save SVG"]
+    assert list(menus) == ["File"]
+    file_menu = menus["File"]
+    file_labels = [action.text() for action in file_menu.actions() if not action.isSeparator()]
+    export = next(action.menu() for action in file_menu.actions() if action.text() == "Export")
+    export_labels = [action.text() for action in export.actions()]
+    assert file_labels == ["New", "Open", "Open Recent", "Save", "Save As", "Export", "Print", "Close"]
+    assert export_labels == ["PDF", "PNG", "JPEG", "SVG"]
     toolbar = window.findChild(QToolBar, "Main")
     assert toolbar is not None
     labels = [action.text() for action in toolbar.actions()]
-    assert "Save PDF" not in labels
+    assert "PDF" not in labels
     assert "Print" not in labels
     sheets = window.findChild(QToolBar, "Sheets")
     assert sheets is not None
