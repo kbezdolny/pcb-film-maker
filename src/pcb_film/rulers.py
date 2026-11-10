@@ -4,7 +4,8 @@ from __future__ import annotations
 
 # A minor tick is the finest step that still leaves this many pixels between marks.
 MIN_TICK_PX = 8.0
-RULER_PX = 24.0
+# 75% of the original 24px bar, on a whole pixel so the sheet stays sharp.
+RULER_PX = 18.0
 
 _MM_STEPS = (0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0)
 _INCH_STEPS = (1.0 / 16.0, 1.0 / 8.0, 1.0 / 4.0, 1.0 / 2.0, 1.0)

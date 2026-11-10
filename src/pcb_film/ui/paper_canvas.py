@@ -46,9 +46,17 @@ _CLICK_SLOP_PX = 4
 # The magnet is a screen distance, so zooming in makes it tighter in millimetres.
 _SNAP_PX = 6.0
 _GUIDE = QColor(224, 48, 160)
-_RULER_FILL = QColor(236, 236, 236)
-_RULER_INK = QColor(30, 30, 30)
+_RULER_FILL = QColor(32, 34, 38)
+_RULER_INK = QColor(228, 230, 234)
+_RULER_EDGE = QColor(18, 19, 22)
 _POINTER = QColor(196, 40, 40)
+# Ticks stay in proportion with the 18px bar. The face is the middle of the
+# 8px size that shrank with the bar and the 11px size that was too large.
+_RULER_FONT_PX = 10
+_TICK_MAJOR = RULER_PX * 14.0 / 24.0
+_TICK_MINOR = RULER_PX * 7.0 / 24.0
+_LABEL_EDGE = 9.0
+_LABEL_GAP = 2.0
 
 
 class _Raster:
@@ -667,7 +675,7 @@ class PaperCanvas(QWidget):
         painter.drawRect(QRectF(0.0, 0.0, self.width(), RULER_PX))
         painter.drawRect(QRectF(0.0, 0.0, RULER_PX, self.height()))
         font = painter.font()
-        font.setPixelSize(10)
+        font.setPixelSize(_RULER_FONT_PX)
         painter.setFont(font)
         self._paint_horizontal_ticks(painter)
         self._paint_vertical_ticks(painter)
@@ -683,6 +691,13 @@ class PaperCanvas(QWidget):
             painter.setPen(pen)
             painter.drawLine(self._pointer.x(), 0, self._pointer.x(), int(RULER_PX))
             painter.drawLine(0, self._pointer.y(), int(RULER_PX), self._pointer.y())
+        edge = QPen(_RULER_EDGE)
+        edge.setWidthF(1.0)
+        painter.setPen(edge)
+        # Sit the hairline on the last pixel of the bar, not across the gray margin.
+        inner = RULER_PX - 0.5
+        painter.drawLine(QPointF(0.0, inner), QPointF(self.width(), inner))
+        painter.drawLine(QPointF(inner, 0.0), QPointF(inner, self.height()))
         painter.restore()
 
     def _tick_step_mm(self) -> float:
@@ -707,10 +722,10 @@ class PaperCanvas(QWidget):
             guard += 1
             x = self.view_transform().map(QPointF(page_mm, 0.0)).x()
             major = is_major(page_mm, step_mm)
-            painter.drawLine(QPointF(x, RULER_PX), QPointF(x, RULER_PX - (14.0 if major else 7.0)))
+            painter.drawLine(QPointF(x, RULER_PX), QPointF(x, RULER_PX - (_TICK_MAJOR if major else _TICK_MINOR)))
             if major:
                 label = format_tick(length_to_display(page_mm, self._unit), length_to_display(step_mm, self._unit))
-                painter.drawText(QPointF(x + 2.0, 11.0), label)
+                painter.drawText(QPointF(x + _LABEL_GAP, _LABEL_EDGE), label)
             page_mm += step_mm
         painter.restore()
 
@@ -730,11 +745,11 @@ class PaperCanvas(QWidget):
             guard += 1
             y = self.view_transform().map(QPointF(0.0, page_mm)).y()
             major = is_major(page_mm, step_mm)
-            painter.drawLine(QPointF(RULER_PX, y), QPointF(RULER_PX - (14.0 if major else 7.0), y))
+            painter.drawLine(QPointF(RULER_PX, y), QPointF(RULER_PX - (_TICK_MAJOR if major else _TICK_MINOR), y))
             if major:
                 label = format_tick(length_to_display(page_mm, self._unit), length_to_display(step_mm, self._unit))
                 painter.save()
-                painter.translate(11.0, y - 2.0)
+                painter.translate(_LABEL_EDGE, y - _LABEL_GAP)
                 painter.rotate(-90.0)
                 painter.drawText(QPointF(0.0, 0.0), label)
                 painter.restore()
