@@ -5,6 +5,7 @@ import struct
 from pathlib import Path
 
 import pytest
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QMessageBox, QToolBar, QWidget
 
 from pcb_film.app import StartupError, project_argument
@@ -377,6 +378,8 @@ def test_save_pdf_and_print_live_in_the_file_menu(qapp) -> None:
     export = next(action.menu() for action in file_menu.actions() if action.text() == "Export")
     export_labels = [action.text() for action in export.actions()]
     assert file_labels == ["New", "Open", "Open Recent", "Save", "Save As", "Export", "Print", "Close"]
+    print_action = next(action for action in file_menu.actions() if action.text() == "Print")
+    assert print_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Print)
     assert export_labels == ["PDF", "PNG", "JPEG", "SVG"]
     toolbar = window.findChild(QToolBar, "Main")
     assert toolbar is not None

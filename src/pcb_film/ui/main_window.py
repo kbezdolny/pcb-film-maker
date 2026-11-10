@@ -284,6 +284,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         export_menu = file_menu.addMenu("Export")
         print_action = QAction("Print", self)
+        print_action.setShortcut(QKeySequence.StandardKey.Print)
         print_action.triggered.connect(self._print)
         file_menu.addAction(print_action)
         close_action = QAction("Close", self)
