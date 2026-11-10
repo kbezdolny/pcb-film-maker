@@ -97,6 +97,11 @@ def test_long_path_does_not_widen_the_window(qapp, fixture_dir: Path, tmp_path: 
     assert window.minimumSizeHint().width() <= before + 8
     assert window.inspector.file_path.plainText() == str(source)
     assert window.inspector.file_path.toolTip() == str(source)
+    listing = window.explorer.list
+    assert listing.textElideMode() == Qt.TextElideMode.ElideMiddle
+    row = next(listing.item(index) for index in range(listing.count()) if listing.item(index).data(ROLE_LAYER))
+    assert row.toolTip() == source.name
+    assert listing.horizontalScrollBar().maximum() == 0
     window.close()
 
 

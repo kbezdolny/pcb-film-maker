@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from pcb_film.recent import RecentEntry
+from pcb_film.ui.file_explorer import FILE_NAME_PX
 
 # The start column stays a narrow centered strip, not a full-width bar.
 _PANEL_RATIO = 0.30
@@ -36,16 +37,19 @@ def _format_used(used_at: str) -> str:
 class _ElidingLabel(QLabel):
     """One line of text that shortens itself to the width it is given."""
 
-    def __init__(self, text: str, mode: Qt.TextElideMode) -> None:
+    def __init__(self, text: str, mode: Qt.TextElideMode, max_px: int | None = None) -> None:
         super().__init__()
         self._full = text
         self._mode = mode
+        self._max_px = max_px
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setText(text)
 
     def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
         width = self.contentsRect().width()
+        if self._max_px is not None:
+            width = min(width, self._max_px)
         self.setText(self.fontMetrics().elidedText(self._full, self._mode, max(0, width)))
         super().resizeEvent(event)
 
@@ -67,7 +71,7 @@ class _RecentRow(QWidget):
         text = QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(2)
-        self._name = _ElidingLabel(name, Qt.TextElideMode.ElideRight)
+        self._name = _ElidingLabel(name, Qt.TextElideMode.ElideMiddle, FILE_NAME_PX)
         self._name.setStyleSheet(f"font-weight: 600; color: {ink}; background: transparent;")
         self._path = _ElidingLabel(folder, Qt.TextElideMode.ElideMiddle)
         self._path.setStyleSheet(f"color: {muted}; background: transparent;")

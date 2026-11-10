@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QDropEvent, QKeyEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QCloseEvent, QDropEvent, QFontMetrics, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -44,7 +44,7 @@ from pcb_film.gerber_load import GerberLoadError
 from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.recent import RecentProjects
-from pcb_film.ui.file_explorer import ROLE_STACK, FileExplorer
+from pcb_film.ui.file_explorer import FILE_NAME_PX, ROLE_STACK, FileExplorer, shorten_file_name
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas
 from pcb_film.ui.pointing_hand import install_pointing_hand
@@ -104,7 +104,10 @@ class _RecentMenuRow(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 2, 4, 2)
         layout.setSpacing(8)
-        self._name = QLabel(label)
+        # A long name keeps its start and its end, so the menu does not grow to the whole string.
+        shown = QFontMetrics(self.font()).elidedText(label, Qt.TextElideMode.ElideMiddle, FILE_NAME_PX)
+        self._name = QLabel(shown)
+        self._name.setToolTip(label)
         self._name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._remove = QToolButton()
         self._remove.setText("×")
@@ -165,7 +168,7 @@ class MainWindow(QMainWindow):
         self.tabs.setExpanding(False)
         self.tabs.setMovable(True)
         self.tabs.setTabsClosable(True)
-        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.tabs.currentChanged.connect(self._on_tab_changed)
@@ -711,7 +714,13 @@ class MainWindow(QMainWindow):
 
     def _refresh_tabs(self) -> None:
         for index in range(self.tabs.count()):
-            self.tabs.setTabText(index, self._label(self._sheet_at(index)))
+            label = self._label(self._sheet_at(index))
+            base = label[:-1] if label.endswith("*") else label
+            shown = shorten_file_name(base)
+            if label.endswith("*"):
+                shown += "*"
+            self.tabs.setTabText(index, shown)
+            self.tabs.setTabToolTip(index, label)
 
     def _label(self, sheet: _OpenSheet) -> str:
         if sheet.path is not None:

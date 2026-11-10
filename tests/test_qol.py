@@ -427,6 +427,28 @@ def test_cross_removes_one_recent_project(qapp, tmp_path: Path, monkeypatch) -> 
     window.close()
 
 
+def test_long_recent_name_keeps_both_ends(qapp, tmp_path: Path) -> None:
+    name = "board_" + "y" * 40 + ".pcbf"
+    path = tmp_path / name
+    path.write_bytes(b"")
+    recent = RecentProjects(_settings(tmp_path))
+    recent.remember(path)
+    window = MainWindow(recent)
+    window._fill_recent_menu()
+    row = next(
+        action.defaultWidget()
+        for action in window._recent_menu.actions()
+        if action.defaultWidget() is not None
+    )
+    shown = row._name.text()
+    assert shown.startswith("board_")
+    assert shown.endswith(".pcbf")
+    assert shown != name
+    assert "\u2026" in shown
+    assert row._name.toolTip() == name
+    window.close()
+
+
 def test_start_page_centers_a_narrow_recent_list(qapp, tmp_path: Path) -> None:
     path = tmp_path / "front.pcbf"
     path.write_bytes(b"")
@@ -448,6 +470,7 @@ def test_start_page_centers_a_narrow_recent_list(qapp, tmp_path: Path) -> None:
 
     row = page._list.itemWidget(page._list.item(0))
     assert row._name._full == "front.pcbf"
+    assert row._name._mode == Qt.TextElideMode.ElideMiddle
     assert row._path._full == str(path.parent)
     assert row._when.text()
     when_y = row._when.mapTo(row, row._when.rect().center()).y()

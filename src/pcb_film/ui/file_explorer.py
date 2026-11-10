@@ -8,6 +8,7 @@ from PySide6.QtGui import (
     QDragLeaveEvent,
     QDragMoveEvent,
     QDropEvent,
+    QFontMetrics,
     QKeyEvent,
     QMouseEvent,
     QPainter,
@@ -33,6 +34,14 @@ from pcb_film.stack import BoardStack
 
 ROLE_STACK = Qt.ItemDataRole.UserRole
 ROLE_LAYER = Qt.ItemDataRole.UserRole + 1
+# A long file name keeps its start and its end inside this width.
+FILE_NAME_PX = 160
+
+
+def shorten_file_name(name: str) -> str:
+    return QFontMetrics(QApplication.font()).elidedText(name, Qt.TextElideMode.ElideMiddle, FILE_NAME_PX)
+
+
 # Same blue as the paper outline, at 10% opacity, so the list only hints at the selection.
 _GROUP_BACKGROUND = QBrush(QColor(30, 120, 220, 26))
 # The window shortcut moves the selected stacks. The list would otherwise keep these
@@ -258,6 +267,9 @@ class FileExplorer(QWidget):
         layout.addWidget(self.new_stack_button)
 
         self.list = LayerList()
+        # A long name keeps its start and its end. The full name is the tooltip.
+        self.list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         # The current row uses the same 10% wash. The style's own highlight is a solid bar.
         self.list.setStyleSheet(
             "QListWidget::item:selected, QListWidget::item:selected:!active {"
@@ -304,9 +316,10 @@ class FileExplorer(QWidget):
             collapsed = stack.id in self._collapsed
             mark = "●" if stack.visible else "○"
             arrow = "▸" if collapsed else "▾"
-            header = QListWidgetItem(f"{arrow} {mark} {stack.name}")
+            header = QListWidgetItem(f"{arrow} {mark} {shorten_file_name(stack.name)}")
             header.setData(ROLE_STACK, stack.id)
             header.setData(ROLE_LAYER, None)
+            header.setToolTip(stack.name)
             header.setFlags(header.flags() | Qt.ItemFlag.ItemIsSelectable)
             font = header.font()
             font.setBold(True)
@@ -343,8 +356,9 @@ class FileExplorer(QWidget):
     def _layer_item(self, stack: BoardStack, layer: FilmLayer) -> QListWidgetItem:
         mark = "●" if layer.visible else "○"
         invert = "  inverted" if layer.invert else ""
-        text = f"    {mark} {layer.name}  [{layer.role.value}]{invert}"
+        text = f"    {mark} {shorten_file_name(layer.name)}  [{layer.role.value}]{invert}"
         item = QListWidgetItem(text)
+        item.setToolTip(layer.name)
         item.setData(ROLE_STACK, stack.id)
         item.setData(ROLE_LAYER, layer.id)
         item.setFlags(
