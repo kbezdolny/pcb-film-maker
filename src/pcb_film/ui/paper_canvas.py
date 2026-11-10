@@ -104,10 +104,13 @@ class _Raster:
 
 class PaperCanvas(QWidget):
     stack_picked = Signal(str)
+    stack_menu_requested = Signal(str, QPoint)
 
     def __init__(self, document: FilmDocument, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.document = document
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._open_stack_menu)
         self._unit = "mm"
         self._zoom = 1.0
         # Until the wheel is used, the sheet is fitted in the window.
@@ -755,6 +758,15 @@ class PaperCanvas(QWidget):
                 painter.restore()
             page_mm += step_mm
         painter.restore()
+
+    def _open_stack_menu(self, pos: QPoint) -> None:
+        # The bars are drawn over the page. A click there is the ruler, not a board.
+        if pos.x() < RULER_PX or pos.y() < RULER_PX:
+            return
+        hit = self._hit_stack(self.mm_from_widget(pos))
+        if hit is None:
+            return
+        self.stack_menu_requested.emit(hit.id, self.mapToGlobal(pos))
 
     def _hit_stack(self, mm: QPointF) -> BoardStack | None:
         for stack in reversed(self.document.stacks):

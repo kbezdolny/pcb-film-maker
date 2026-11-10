@@ -228,6 +228,7 @@ class MainWindow(QMainWindow):
             app.installEventFilter(self)
         self.explorer.add_files_requested.connect(self._add_files)
         self.explorer.new_stack_requested.connect(self._new_stack)
+        self.canvas.stack_menu_requested.connect(self.explorer.show_stack_menu)
         self._show_home()
 
     def _build_stack_shortcuts(self) -> None:

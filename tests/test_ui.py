@@ -872,3 +872,66 @@ def test_ctrl_tab_cycles_sheets_from_the_paper_and_the_boxes(qapp, fixture_dir: 
     QTest.keyClick(edit, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
     assert window.tabs.currentIndex() == 1
     window.close()
+
+
+def _canvas_menu_labels(canvas, pos: QPoint) -> list[str]:
+    labels: list[str] = []
+
+    def close_popup() -> None:
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            labels.extend(action.text() for action in popup.actions())
+            popup.close()
+
+    QTimer.singleShot(0, close_popup)
+    QApplication.sendEvent(
+        canvas,
+        QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse,
+            pos,
+            canvas.mapToGlobal(pos),
+        ),
+    )
+    # A click that opens nothing still leaves the timer queued. Run it before the next menu.
+    QApplication.processEvents()
+    return labels
+
+
+def test_right_click_on_the_board_opens_the_stack_menu(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window.resize(1200, 800)
+    window.show()
+    qapp.processEvents()
+    first, second, third = _three_boards(window, fixture_dir)
+    width, height = first.size_mm()
+    first.x_mm, first.y_mm = 30.0, 40.0
+    second.x_mm, second.y_mm = 30.0 + width + 15.0, 40.0
+    third.x_mm, third.y_mm = 30.0, 40.0 + height + 20.0
+    window.document.select_stacks([first.id, second.id], primary_id=first.id)
+    qapp.processEvents()
+    canvas = window.canvas
+
+    on_second = _page_point(canvas, second.x_mm + 2.0, second.y_mm + 2.0)
+    labels = _canvas_menu_labels(canvas, on_second)
+    assert "Add file" in labels
+    assert "Remove stacks" in labels
+    assert "Collapse" not in labels
+    assert "Expand" not in labels
+    assert window.document.selected_stack_id == second.id
+    assert set(window.document.selected_stack_ids) == {first.id, second.id}
+
+    on_third = _page_point(canvas, third.x_mm + 2.0, third.y_mm + 2.0)
+    labels = _canvas_menu_labels(canvas, on_third)
+    assert "Remove stack" in labels
+    assert window.document.selected_stack_ids == [third.id]
+
+    above_name = _page_point(canvas, third.x_mm + width / 2.0, third.y_mm - 1.5)
+    assert _canvas_menu_labels(canvas, above_name) == []
+    assert _canvas_menu_labels(canvas, _page_point(canvas, 5.0, 5.0)) == []
+    assert _canvas_menu_labels(canvas, QPoint(4, 4)) == []
+
+    third.visible = False
+    hidden = _page_point(canvas, third.x_mm + 2.0, third.y_mm + 2.0)
+    assert "Add file" in _canvas_menu_labels(canvas, hidden)
+    window.close()
