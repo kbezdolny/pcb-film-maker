@@ -834,3 +834,41 @@ def test_ctrl_w_closes_the_current_sheet(qapp) -> None:
     assert window.tabs.count() == 0
     assert window.windowTitle() == "PCB Film"
     window.close()
+
+
+def test_ctrl_tab_cycles_sheets_from_the_paper_and_the_boxes(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window.resize(900, 600)
+    window.show()
+    window.activateWindow()
+    qapp.processEvents()
+    QTest.keyClick(window.canvas, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
+    assert window.tabs.currentIndex() == 0
+
+    window._new_sheet()
+    window._new_sheet()
+    qapp.processEvents()
+    assert window.tabs.currentIndex() == 2
+    QTest.keyClick(window.canvas, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
+    assert window.tabs.currentIndex() == 0
+    QTest.keyClick(window.canvas, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ControlModifier)
+    assert window.tabs.currentIndex() == 2
+
+    window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    qapp.processEvents()
+    name = window.inspector.stack_name
+    name.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(name, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
+    assert window.tabs.currentIndex() == 0
+
+    window.tabs.setCurrentIndex(2)
+    qapp.processEvents()
+    edit = window.inspector.x_spin.lineEdit()
+    assert edit is not None
+    edit.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(edit, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+    assert window.tabs.currentIndex() == 1
+    window.close()

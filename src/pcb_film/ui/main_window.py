@@ -152,6 +152,15 @@ class _RecentMenuRow(QWidget):
         self._suppress_open = True
 
 
+def _inside_window(watched: QObject, window: QWidget) -> bool:
+    widget = watched if isinstance(watched, QWidget) else None
+    while widget is not None:
+        if widget is window:
+            return True
+        widget = widget.parentWidget()
+    return False
+
+
 def _inside_spin_box(watched: QObject) -> bool:
     widget = watched if isinstance(watched, QWidget) else None
     while widget is not None:
@@ -258,7 +267,37 @@ class MainWindow(QMainWindow):
         shortcut.activated.connect(lambda dx_mm=dx_mm, dy_mm=dy_mm: self.document.nudge_selected_stacks(dx_mm, dy_mm))
         return shortcut
 
+    def _cycle_from_key(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() != QEvent.Type.KeyPress or not isinstance(event, QKeyEvent):
+            return False
+        if QApplication.activeModalWidget() is not None:
+            return False
+        key = event.key()
+        if key not in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+            return False
+        if not (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            return False
+        if not _inside_window(watched, self):
+            return False
+        backward = key == Qt.Key.Key_Backtab or bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        self._cycle_sheet(-1 if backward else 1)
+        return True
+
+    def _cycle_sheet(self, delta: int) -> None:
+        count = self.tabs.count()
+        if count < 2:
+            return
+        current = self.tabs.currentIndex()
+        if current < 0:
+            return
+        self.tabs.setCurrentIndex((current + delta) % count)
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        # Ctrl+Tab is a focus key, and Shift+Tab arrives as Backtab, so a
+        # window shortcut for that chord never sees it. Catch it here, including
+        # while a name or number box is focused.
+        if self._cycle_from_key(watched, event):
+            return True
         if (
             event.type() == QEvent.Type.ShortcutOverride
             and isinstance(event, QKeyEvent)
