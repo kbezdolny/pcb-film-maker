@@ -381,6 +381,11 @@ def test_save_pdf_and_print_live_in_the_file_menu(qapp) -> None:
     assert file_labels == ["New", "Open", "Open Recent", "Save", "Save As", "Export", "Print", "Close"]
     print_action = next(action for action in file_menu.actions() if action.text() == "Print")
     assert print_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Print)
+    close_action = next(action for action in file_menu.actions() if action.text() == "Close")
+    assert close_action.shortcut() == QKeySequence("Ctrl+W")
+    bound = {QKeySequence(item).toString() for item in close_action.shortcuts()}
+    for binding in QKeySequence.keyBindings(QKeySequence.StandardKey.Close):
+        assert binding.toString() in bound
     toolbar = window.findChild(QToolBar, "Main")
     assert toolbar is not None
     labels = [action.text() for action in toolbar.actions()]

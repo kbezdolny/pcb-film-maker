@@ -89,6 +89,20 @@ def _is_arrow_key(event: QKeyEvent) -> bool:
     return event.key() in _ARROW_KEYS
 
 
+def _close_shortcuts() -> list[QKeySequence]:
+    """Ctrl+W, then the platform Close key. On Windows that key is Ctrl+F4."""
+    sequences = [QKeySequence("Ctrl+W"), *QKeySequence.keyBindings(QKeySequence.StandardKey.Close)]
+    unique: list[QKeySequence] = []
+    seen: set[str] = set()
+    for sequence in sequences:
+        text = sequence.toString()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        unique.append(sequence)
+    return unique
+
+
 @dataclass
 class _OpenSheet:
     """One tab: the sheet, where it is saved, and how this window was looking at it."""
@@ -304,7 +318,8 @@ class MainWindow(QMainWindow):
         print_action.triggered.connect(self._print)
         file_menu.addAction(print_action)
         close_action = QAction("Close", self)
-        close_action.setShortcut(QKeySequence.StandardKey.Close)
+        # Standard Close is Ctrl+F4 on Windows, so Ctrl+W has to be added beside it.
+        close_action.setShortcuts(_close_shortcuts())
         close_action.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
         file_menu.addSeparator()
         file_menu.addAction(close_action)

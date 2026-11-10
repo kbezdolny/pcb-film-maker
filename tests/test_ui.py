@@ -815,3 +815,22 @@ def test_unit_box_shows_inches_and_stores_millimetres(qapp, fixture_dir: Path) -
     assert abs(window.inspector.x_spin.value() - 50.8) < 0.05
     assert abs(window.document.page.width_mm - 101.6) < 0.05
     window.close()
+
+
+def test_ctrl_w_closes_the_current_sheet(qapp) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window._new_sheet()
+    window.resize(900, 600)
+    window.show()
+    window.activateWindow()
+    qapp.processEvents()
+    assert window.tabs.count() == 2
+    QTest.keyClick(window.canvas, Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert window.tabs.count() == 1
+    QTest.keyClick(window.canvas, Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
+    qapp.processEvents()
+    assert window.tabs.count() == 0
+    assert window.windowTitle() == "PCB Film"
+    window.close()
