@@ -38,6 +38,7 @@ _NAME_GAP_MM = 0.6
 _NAME_SIDE_MM = 1.5
 _CROP_MARK_MM = 3.0
 _CROP_GAP_MM = 0.4
+_CROP_PEN_MM = 0.25
 
 
 class _Shape:
@@ -183,6 +184,61 @@ def stack_contains_page_point(stack: BoardStack, point: QPointF, slop_mm: float 
     return False
 
 
+def _mapped_bounds(transform: QTransform, rect: QRectF) -> QRectF:
+    points = (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight())
+    mapped = [transform.map(point) for point in points]
+    left = min(point.x() for point in mapped)
+    top = min(point.y() for point in mapped)
+    right = max(point.x() for point in mapped)
+    bottom = max(point.y() for point in mapped)
+    return QRectF(left, top, right - left, bottom - top)
+
+
+def stack_drawing_bounds(stack: BoardStack) -> QRectF:
+    """Axis-aligned page bounds of the ink: the board, and the frame, marks, and name when they are on.
+
+    Crop marks and the frame extend past the board. The name sits above both. The box includes
+    the whole stroke, so a content file does not clip them.
+    """
+    width, height = stack.size_mm()
+    if width <= 0 or height <= 0:
+        return QRectF()
+    left, top, right, bottom = 0.0, 0.0, width, height
+    if stack.show_frame:
+        pen = max(0.05, stack.frame_width_mm)
+        # The frame path is already opened by half the width, and the stroke is centered on it.
+        outer = stack.frame_width_mm / 2.0 + pen / 2.0
+        left = min(left, -outer)
+        top = min(top, -outer)
+        right = max(right, width + outer)
+        bottom = max(bottom, height + outer)
+    if stack.show_crop_marks:
+        reach = _CROP_GAP_MM + _CROP_MARK_MM + _CROP_PEN_MM / 2.0
+        left = min(left, -reach)
+        top = min(top, -reach)
+        right = max(right, width + reach)
+        bottom = max(bottom, height + reach)
+    bounds = _mapped_bounds(stack_page_transform(stack), QRectF(left, top, right - left, bottom - top))
+    if stack.show_name and stack.name:
+        band = name_band_mm(width, above_mm=_name_clearance_mm(stack))
+        if band is not None:
+            # The title ignores mirror, so its box uses the unmirrored placement.
+            name_bounds = _mapped_bounds(stack_page_transform(stack, mirror=False), band)
+            bounds = bounds.united(name_bounds)
+    return bounds
+
+
+def drawing_bounds(stacks: Sequence[BoardStack]) -> QRectF:
+    """Page bounds of several drawings. The gaps between them stay as they are on the sheet."""
+    united = QRectF()
+    for stack in stacks:
+        rect = stack_drawing_bounds(stack)
+        if rect.isEmpty():
+            continue
+        united = rect if united.isEmpty() else united.united(rect)
+    return united
+
+
 def stack_intersects_page_rect(stack: BoardStack, rect: QRectF) -> bool:
     """True when the stack's placed outline meets the page rectangle, including containment."""
     if rect.isEmpty():
@@ -326,7 +382,7 @@ def _draw_crop_marks(painter: QPainter, width: float, height: float) -> None:
     mark = _CROP_MARK_MM
     gap = _CROP_GAP_MM
     pen = QPen(MARK_COLOR)
-    pen.setWidthF(0.25)
+    pen.setWidthF(_CROP_PEN_MM)
     painter.setPen(pen)
     # Four corners, outside the board.
     pairs = [
@@ -423,17 +479,20 @@ def paint_paper(
     highlight_id: str | None,
     highlight_ids: Sequence[str] | None = None,
     paint_artwork: Callable[[QPainter, BoardStack], None] = paint_stack_artwork,
+    stacks: Sequence[BoardStack] | None = None,
+    include_paper: bool = True,
 ) -> None:
-    width, height = document.page.size_mm()
-    paper = QRectF(0.0, 0.0, width, height)
-    painter.fillRect(paper, PAPER_FILL)
-    pen = QPen(PAPER_EDGE)
-    pen.setWidthF(0.2)
-    painter.setPen(pen)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.drawRect(paper)
+    if include_paper:
+        width, height = document.page.size_mm()
+        paper = QRectF(0.0, 0.0, width, height)
+        painter.fillRect(paper, PAPER_FILL)
+        pen = QPen(PAPER_EDGE)
+        pen.setWidthF(0.2)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(paper)
 
-    for stack in document.stacks:
+    for stack in document.stacks if stacks is None else stacks:
         if not stack.visible:
             continue
         paint_artwork(painter, stack)
@@ -454,16 +513,23 @@ def paint_document(
     include_backdrop: bool = False,
     highlight_ids: Sequence[str] | None = None,
     paint_artwork: Callable[[QPainter, BoardStack], None] = paint_stack_artwork,
+    stacks: Sequence[BoardStack] | None = None,
+    include_paper: bool = True,
+    clip: QRectF | None = None,
 ) -> None:
     if include_backdrop:
         painter.fillRect(painter.viewport(), PAGE_BACKDROP)
     painter.save()
-    painter.setClipRect(QRectF(0.0, 0.0, document.page.width_mm, document.page.height_mm))
+    if clip is None:
+        clip = QRectF(0.0, 0.0, document.page.width_mm, document.page.height_mm)
+    painter.setClipRect(clip)
     paint_paper(
         painter,
         document,
         highlight_id=highlight_id,
         highlight_ids=highlight_ids,
         paint_artwork=paint_artwork,
+        stacks=stacks,
+        include_paper=include_paper,
     )
     painter.restore()
