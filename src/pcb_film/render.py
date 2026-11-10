@@ -197,8 +197,8 @@ def _mapped_bounds(transform: QTransform, rect: QRectF) -> QRectF:
 def stack_drawing_bounds(stack: BoardStack) -> QRectF:
     """Axis-aligned page bounds of the ink: the board, and the frame, marks, and name when they are on.
 
-    Crop marks and the frame extend past the board. The name sits above both. The box includes
-    the whole stroke, so a content file does not clip them.
+    Crop marks and the frame extend past the board. The name sits above the frame, and crop
+    marks do not move it. The box includes the whole stroke, so a content file does not clip them.
     """
     width, height = stack.size_mm()
     if width <= 0 or height <= 0:
@@ -369,13 +369,14 @@ def paint_stack_overlays(painter: QPainter, stack: BoardStack) -> None:
 
 
 def _name_clearance_mm(stack: BoardStack) -> float:
-    """How far the name must sit above the board so it clears the frame and crop marks."""
-    clearance = 0.0
+    """How far the name must sit above the board so it clears the frame.
+
+    Crop marks do not add to this. Two boards at the same height then share a name line
+    whether or not the marks are on.
+    """
     if stack.show_frame:
-        clearance = max(clearance, stack.frame_width_mm)
-    if stack.show_crop_marks:
-        clearance = max(clearance, _CROP_GAP_MM + _CROP_MARK_MM)
-    return clearance
+        return stack.frame_width_mm
+    return 0.0
 
 
 def _draw_crop_marks(painter: QPainter, width: float, height: float) -> None:
@@ -407,7 +408,7 @@ def name_band_mm(width_mm: float, *, above_mm: float = 0.0) -> QRectF | None:
         return None
     band = min(3.0, max(1.8, width_mm * 0.08))
     side = min(_NAME_SIDE_MM, max(0.4, (width_mm - 3.0) / 2.0))
-    # above_mm clears the crop marks and the frame. The gap keeps the title off that line.
+    # above_mm clears the frame. Crop marks do not add to it. The gap keeps the title off that line.
     bottom = -(above_mm + _NAME_GAP_MM)
     return QRectF(side, bottom - band, width_mm - 2.0 * side, band)
 

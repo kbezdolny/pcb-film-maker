@@ -126,8 +126,9 @@ def test_marks_outside_the_sheet_do_not_skip_the_board(qapp, fixture_dir: Path) 
     document.select(None)
     assert plan_export(document).written == (board,)
     bounds = stack_drawing_bounds(board)
-    # The name sits 7 mm above the board: 3.4 mm of marks, the 0.6 mm gap, and a 3 mm band.
-    assert bounds.top() == pytest.approx(board.y_mm - 7.0, abs=0.02)
+    # The frame lifts the name 0.4 mm, then the 0.6 mm gap and a 3 mm band. Crop marks
+    # reach 3.525 mm and do not move the title, so the name is the top of the drawing.
+    assert bounds.top() == pytest.approx(board.y_mm - 4.0, abs=0.02)
     assert bounds.left() == pytest.approx(board.x_mm - 3.525, abs=0.02)
 
 

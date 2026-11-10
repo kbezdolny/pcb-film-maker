@@ -66,16 +66,49 @@ def test_name_is_zoom_stable_and_outside_the_board(qapp, fixture_dir: Path) -> N
         assert ink.top() >= stack.y_mm + band.top() - 0.4
 
 
-def test_name_sits_above_the_crop_marks(qapp, fixture_dir: Path) -> None:
+def _title_top_mm(stack: BoardStack, scale: float = 8.0) -> float | None:
+    """Top of the title ink, in page millimetres. The side inset leaves the crop ticks out."""
+    width, _height = stack.size_mm()
+    image = QImage(1400, 900, QImage.Format.Format_ARGB32)
+    image.fill(QColor("white"))
+    painter = QPainter(image)
+    painter.scale(scale, scale)
+    paint_stack_overlays(painter, stack)
+    painter.end()
+    left = int((stack.x_mm + 2.0) * scale)
+    right = int((stack.x_mm + max(width - 2.0, 2.0)) * scale)
+    tops = [
+        y
+        for y in range(image.height())
+        if y / scale < stack.y_mm - 0.2
+        and any(
+            image.pixelColor(x, y).red() < 200
+            for x in range(max(left, 0), min(right, image.width()))
+        )
+    ]
+    if not tops:
+        return None
+    return min(tops) / scale
+
+
+def test_name_ignores_crop_marks_and_still_clears_the_frame(qapp, fixture_dir: Path) -> None:
     del qapp
     stack = _named_stack(fixture_dir)
-    width, _height = stack.size_mm()
+    plain = _title_top_mm(stack)
     stack.show_crop_marks = True
-    band = name_band_mm(width, above_mm=3.4)
-    assert band is not None
-    assert band.bottom() <= -3.4
-    assert band.left() >= 1.0
-    assert band.right() <= width - 1.0
+    marked = _title_top_mm(stack)
+    assert plain is not None and marked is not None
+    assert abs(plain - marked) < 0.45
+
+    stack.show_frame = True
+    stack.frame_width_mm = 2.0
+    stack.show_crop_marks = False
+    framed = _title_top_mm(stack)
+    stack.show_crop_marks = True
+    framed_marks = _title_top_mm(stack)
+    assert framed is not None and framed_marks is not None
+    assert abs(framed - framed_marks) < 0.45
+    assert framed < plain - 1.0
 
 
 def test_name_stays_on_the_left_when_mirrored(qapp, fixture_dir: Path) -> None:

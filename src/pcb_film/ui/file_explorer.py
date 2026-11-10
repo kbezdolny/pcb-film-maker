@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -382,6 +382,16 @@ class FileExplorer(QWidget):
         self.document.focus_stack(stack.id, layer_id)
         self.document.notify_structure()
 
+    def show_stack_menu(self, stack_id: str, global_pos: QPoint) -> None:
+        """The paper menu is the list's stack menu, without folding the list."""
+        if stack_id in self.document.selected_stack_ids:
+            self.document.focus_stack(stack_id, None)
+        else:
+            self.document.select(stack_id, None)
+        menu = QMenu(self)
+        self._stack_menu(menu, fold=False)
+        menu.exec(global_pos)
+
     def _open_menu(self, pos) -> None:  # noqa: ANN001
         item = self.list.itemAt(pos)
         if item is None or item.data(ROLE_STACK) is None:
@@ -408,12 +418,14 @@ class FileExplorer(QWidget):
         else:
             self.document.select(stack_id, layer_id)
 
-    def _stack_menu(self, menu: QMenu) -> None:
+    def _stack_menu(self, menu: QMenu, *, fold: bool = True) -> None:
         self._visible_action(menu, self._selected_stack_visible(), self._set_stack_visible)
         stacks = self.document.selected_stacks()
-        folded = bool(stacks) and all(stack.id in self._collapsed for stack in stacks)
-        fold = menu.addAction("Expand" if folded else "Collapse")
-        fold.triggered.connect(lambda: self._set_collapsed([stack.id for stack in stacks], not folded))
+        # Folding is a list control. A right-click on the board leaves it out.
+        if fold:
+            folded = bool(stacks) and all(stack.id in self._collapsed for stack in stacks)
+            fold_action = menu.addAction("Expand" if folded else "Collapse")
+            fold_action.triggered.connect(lambda: self._set_collapsed([stack.id for stack in stacks], not folded))
         add_file = menu.addAction("Add file")
         add_file.triggered.connect(self.add_files_requested.emit)
         count = len(self.document.selected_stacks())
