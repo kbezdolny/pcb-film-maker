@@ -3,7 +3,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Override a shell that already chose the windows platform. Otherwise each test
+# opens a real window, and closing a dirty sheet asks to save.
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -19,6 +21,8 @@ def qapp() -> QApplication:
     if app is None:
         app = QApplication([])
     install_pointing_hand(app)
+    if app.platformName() != "offscreen":
+        raise RuntimeError(f"Tests must stay off screen, not on {app.platformName()}.")
     return app
 
 
