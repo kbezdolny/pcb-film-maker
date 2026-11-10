@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QTimer, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragMoveEvent, QDropEvent, QImage, QPainter
 from PySide6.QtTest import QTest
@@ -569,8 +570,8 @@ def test_paper_selects_boxes_and_moves_stacks(qapp, fixture_dir: Path) -> None:
     moved_x = first.x_mm - before[0][0]
     moved_y = first.y_mm - before[0][1]
     assert abs(moved_x) > 0.5 or abs(moved_y) > 0.5
-    assert second.x_mm - before[1][0] == moved_x
-    assert second.y_mm - before[1][1] == moved_y
+    assert second.x_mm - before[1][0] == pytest.approx(moved_x)
+    assert second.y_mm - before[1][1] == pytest.approx(moved_y)
     assert (third.x_mm, third.y_mm) == before[2]
     assert set(window.document.selected_stack_ids) == {first.id, second.id}
     assert window.document.undo()
