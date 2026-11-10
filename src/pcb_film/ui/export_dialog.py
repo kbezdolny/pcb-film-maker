@@ -1,0 +1,161 @@
+"""The export dialog: format, sheet or drawing, one file or one per stack, and DPI."""
+
+from __future__ import annotations
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QLabel,
+    QVBoxLayout,
+)
+
+from pcb_film.document import FilmDocument
+from pcb_film.export_plan import (
+    DPI_CHOICES,
+    EXPORT_KINDS,
+    ExportPlan,
+    ExportSettings,
+    plan_export,
+    sample_export_name,
+    settings_after_format,
+    settings_after_per_stack,
+    stacks_label,
+)
+
+_KIND_LABELS = {"pdf": "PDF", "png": "PNG", "jpeg": "JPEG", "svg": "SVG"}
+# The skipped boards are the one row that changes what the file will contain.
+_OUTSIDE_INK = "color: #8a4b08; font-weight: 600;"
+_OUTSIDE_VALUE = (
+    "color: #8a4b08; font-weight: 600; background: #fff3d6;"
+    " border: 1px solid #e2c48a; border-radius: 3px; padding: 2px 6px;"
+)
+
+
+class ExportDialog(QDialog):
+    """One modal sheet of export choices. The selection is the one the window already has."""
+
+    def __init__(
+        self,
+        document: FilmDocument,
+        project_token: str,
+        settings: ExportSettings,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Export")
+        self._project = project_token
+        self._plan = plan_export(document)
+        self._had_selection = bool(document.selected_stack_ids)
+        self._settings = settings
+
+        self._format = QComboBox()
+        for kind in EXPORT_KINDS:
+            self._format.addItem(_KIND_LABELS[kind], kind)
+        self._whole = QCheckBox("Whole paper")
+        self._per_stack = QCheckBox("One file per stack")
+        self._dpi = QComboBox()
+        for dpi in DPI_CHOICES:
+            self._dpi.addItem(str(dpi), dpi)
+        self._stacks = QLabel(stacks_label(self._plan, had_selection=self._had_selection))
+        self._outside = QLabel("\n".join(stack.name for stack in self._plan.outside))
+        self._outside.setWordWrap(True)
+        self._outside.setStyleSheet(_OUTSIDE_VALUE)
+        self._outside_caption = QLabel("Outside the paper")
+        self._outside_caption.setStyleSheet(_OUTSIDE_INK)
+        self._file = QLabel()
+
+        form = QFormLayout()
+        form.addRow("Format", self._format)
+        form.addRow("", self._whole)
+        form.addRow("", self._per_stack)
+        form.addRow("DPI", self._dpi)
+        form.addRow("Stacks", self._stacks)
+        if self._plan.outside:
+            form.addRow(self._outside_caption, self._outside)
+        form.addRow("File", self._file)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        export_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if export_button is not None:
+            export_button.setText("Export")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+
+        self._apply_settings(settings)
+        self._format.currentIndexChanged.connect(self._format_changed)
+        self._per_stack.toggled.connect(self._per_stack_changed)
+        self._whole.toggled.connect(self._whole_changed)
+        self._dpi.currentIndexChanged.connect(self._dpi_changed)
+        self._refresh_file()
+
+    def plan(self) -> ExportPlan:
+        return self._plan
+
+    def settings(self) -> ExportSettings:
+        kind = self._format.currentData()
+        dpi = self._dpi.currentData()
+        return ExportSettings(
+            kind if isinstance(kind, str) else self._settings.kind,
+            self._whole.isChecked(),
+            self._per_stack.isChecked(),
+            dpi if isinstance(dpi, int) else self._settings.dpi,
+        )
+
+    def _apply_settings(self, settings: ExportSettings) -> None:
+        self._settings = settings
+        self._format.blockSignals(True)
+        self._per_stack.blockSignals(True)
+        self._dpi.blockSignals(True)
+        self._whole.blockSignals(True)
+        kind_index = self._format.findData(settings.kind)
+        if kind_index >= 0:
+            self._format.setCurrentIndex(kind_index)
+        dpi_index = self._dpi.findData(settings.dpi)
+        if dpi_index >= 0:
+            self._dpi.setCurrentIndex(dpi_index)
+        self._per_stack.setChecked(settings.per_stack)
+        # A split is always the drawing. Whole paper cannot be turned on beside it.
+        self._whole.setChecked(False if settings.per_stack else settings.whole_paper)
+        self._whole.setEnabled(not settings.per_stack)
+        self._dpi.setEnabled(settings.kind in ("png", "jpeg"))
+        self._format.blockSignals(False)
+        self._per_stack.blockSignals(False)
+        self._dpi.blockSignals(False)
+        self._whole.blockSignals(False)
+
+    def _format_changed(self) -> None:
+        kind = self._format.currentData()
+        if not isinstance(kind, str):
+            return
+        self._apply_settings(settings_after_format(self._settings, kind))
+        self._refresh_file()
+
+    def _per_stack_changed(self, checked: bool) -> None:
+        self._apply_settings(settings_after_per_stack(self._settings, checked))
+        self._refresh_file()
+
+    def _whole_changed(self, checked: bool) -> None:
+        self._settings = ExportSettings(self._settings.kind, checked, self._settings.per_stack, self._settings.dpi)
+
+    def _dpi_changed(self) -> None:
+        dpi = self._dpi.currentData()
+        if not isinstance(dpi, int):
+            return
+        self._settings = ExportSettings(self._settings.kind, self._settings.whole_paper, self._settings.per_stack, dpi)
+
+    def _refresh_file(self) -> None:
+        self._file.setText(
+            sample_export_name(
+                self._project,
+                self._plan.written,
+                kind=self._settings.kind,
+                per_stack=self._settings.per_stack,
+            )
+        )
