@@ -1,6 +1,6 @@
 # PCB Film
 
-Desktop app that turns KiCad Gerbers (copper, mask, silk, Edge.Cuts, drills) into a **1:1 millimetre** UV film: preview, print, and PDF in one window.
+Desktop app that turns KiCad Gerbers (copper, mask, silk, Edge.Cuts, drills) into a **1:1 millimetre** UV film: preview, print, and export from one window.
 
 Scale is never “fit to page”. Paper can be A6 / A5 / A4 / A3 / Letter / Legal / Tabloid or a custom size. Lengths can be shown in mm or inches; the film stays 1:1 mm. Tabloid with Landscape is the Ledger sheet.
 
@@ -22,9 +22,11 @@ powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1
 
 ## Use
 
-1. **Add files** — drop any mix of `.gbr` / `.drl` into the selected stack. Layers that share Gerber coordinates stay aligned.
+The app opens on a start page: **New**, **Open**, and the projects last opened or saved here.
+
+1. **Add files** — drop Gerber and drill files on the window. The usual suffixes are `.gbr`, `.gtl`, `.gbl`, `.gts`, `.gbs`, `.gto`, `.gbo`, `.gtp`, `.gbp`, `.gko`, `.gm1`, `.ger`, `.drl`, `.xln`, and `.exc`. Dropped together, they become one stack. Drop them on a stack in the file list to add them there. On the paper, the new stack sits at the cursor. A `.pcbf` file opens as a project. Layers that share Gerber coordinates stay aligned.
 2. **New stack** — another board on the same sheet.
-3. Click a file in the explorer to edit **visible** / **invert**. Placement (X/Y, rotation, mirror, frame, crop marks) is on that file’s stack; the canvas highlights it on the paper.
-4. Drag a stack on the sheet. Mouse wheel zooms the view only (print scale stays 1:1 mm).
-5. **File → New** opens another sheet in a tab. **File → Save** writes the current sheet as a `.pcbf` project. **File → Open** adds that project as a tab, or switches to it when it is already open. The project keeps a copy of each Gerber and drill. You can also pass a path when you start the app.
-6. **File → Export → PDF** or **File → Print**. If the driver offers “Fit to page”, leave it off.
+3. Click a file in the list to edit **visible** / **invert**. Placement (X/Y, rotation, mirror, frame, crop marks) is on that file’s stack.
+4. Drag a stack on the sheet. Sides and centers snap to other stacks and to the sheet. The rulers are for looking only; they are not printed. The wheel zooms the view only (print scale stays 1:1 mm).
+5. **File → Save** writes the sheet as a `.pcbf` project, and the file keeps a copy of each Gerber and drill. **File → New** opens another sheet in a tab. **File → Open** adds a project, or switches to the tab that already has it. You can also pass a path when you start the app.
+6. **File → Export** writes PDF, PNG, JPEG, or SVG. **File → Print** (Ctrl+P) prints. PNG and JPEG are that same page at 600 DPI. If the driver offers “Fit to page”, leave it off.
