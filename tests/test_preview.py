@@ -127,6 +127,7 @@ def test_raster_drill_punches_copper(qapp, fixture_dir: Path) -> None:
 
 def test_preview_reuses_artwork_while_moving(qapp, fixture_dir: Path) -> None:
     window = MainWindow()
+    window._new_sheet()
     window.show()
     window.canvas.resize(800, 600)
     qapp.processEvents()

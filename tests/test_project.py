@@ -5,8 +5,8 @@ import struct
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox, QToolBar
+from PySide6.QtGui import QKeySequence
+from PySide6.QtWidgets import QApplication, QMessageBox, QToolBar, QWidget
 
 from pcb_film.app import StartupError, project_argument
 from pcb_film.document import FilmDocument
@@ -211,6 +211,7 @@ def test_export_pdf_leaves_the_unsaved_mark(qapp, tmp_path: Path) -> None:
 def test_window_title_tracks_the_clean_point(qapp) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     assert window.windowTitle() == "Untitled — PCB Film"
     window.document.remember()
     window.document.page.set_custom(80, 90)
@@ -229,6 +230,7 @@ def test_open_adds_a_tab_beside_a_dirty_sheet(qapp, fixture_dir: Path, tmp_path:
     save_project(saved, doc)
 
     window = MainWindow()
+    window._new_sheet()
     window.document.add_files([fixture_dir / "board-Edge_Cuts.gbr"])
     window.document.copy_selected_stack()
     first = window.document
@@ -268,6 +270,7 @@ def test_open_uses_the_blank_tab_and_focuses_an_open_file(qapp, fixture_dir: Pat
     save_project(saved, doc)
 
     window = MainWindow()
+    window._new_sheet()
     assert window.open_project(saved)
     assert window.tabs.count() == 1
     assert window.windowTitle() == "sheet.pcbf — PCB Film"
@@ -284,6 +287,7 @@ def test_open_uses_the_blank_tab_and_focuses_an_open_file(qapp, fixture_dir: Pat
 def test_failed_open_keeps_the_current_sheet(qapp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     window.document.remember()
     window.document.page.set_custom(100, 150)
     messages: list[tuple] = []
@@ -303,6 +307,7 @@ def test_failed_open_keeps_the_current_sheet(qapp, tmp_path: Path, monkeypatch: 
 def test_new_opens_another_tab(qapp) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     window.document.remember()
     window.document.page.set_custom(40, 50)
     first = window.document
@@ -321,6 +326,7 @@ def test_new_opens_another_tab(qapp) -> None:
 def test_close_discards_a_sheet_and_keeps_the_other(qapp, monkeypatch: pytest.MonkeyPatch) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     window.document.remember()
     window.document.page.set_custom(40, 50)
     window._new_sheet()
@@ -337,6 +343,7 @@ def test_close_discards_a_sheet_and_keeps_the_other(qapp, monkeypatch: pytest.Mo
 def test_cancel_leaves_the_dirty_sheet(qapp, monkeypatch: pytest.MonkeyPatch) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     window.document.remember()
     window.document.page.set_custom(40, 50)
     _patch_question(monkeypatch, QMessageBox.StandardButton.Cancel)
@@ -347,38 +354,76 @@ def test_cancel_leaves_the_dirty_sheet(qapp, monkeypatch: pytest.MonkeyPatch) ->
     window.close()
 
 
-def test_closing_the_last_sheet_leaves_a_blank_one(qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_closing_the_last_sheet_returns_to_the_start_page(qapp, monkeypatch: pytest.MonkeyPatch) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     window.document.remember()
     window.document.page.set_custom(40, 50)
     _patch_question(monkeypatch, QMessageBox.StandardButton.Discard)
     window._close_tab(0)
-    assert window.tabs.count() == 1
-    assert window.document.page.preset == "A4"
-    assert not window.document.is_dirty()
-    assert window.windowTitle() == "Untitled — PCB Film"
+    assert window.tabs.count() == 0
+    assert window.windowTitle() == "PCB Film"
     window.close()
 
 
-def test_save_pdf_and_print_live_in_the_export_menu(qapp) -> None:
+def test_save_pdf_and_print_live_in_the_file_menu(qapp) -> None:
     del qapp
     window = MainWindow()
+    window._new_sheet()
     menus = {action.text(): action.menu() for action in window.menuBar().actions()}
-    assert list(menus) == ["File", "Export"]
-    file_labels = [action.text() for action in menus["File"].actions() if not action.isSeparator()]
-    export_labels = [action.text() for action in menus["Export"].actions()]
-    assert file_labels == ["New", "Open", "Save", "Save As", "Close"]
-    assert export_labels == ["Save PDF", "Print"]
+    assert list(menus) == ["File"]
+    file_menu = menus["File"]
+    file_labels = [action.text() for action in file_menu.actions() if not action.isSeparator()]
+    export = next(action.menu() for action in file_menu.actions() if action.text() == "Export")
+    export_labels = [action.text() for action in export.actions()]
+    assert file_labels == ["New", "Open", "Open Recent", "Save", "Save As", "Export", "Print", "Close"]
+    print_action = next(action for action in file_menu.actions() if action.text() == "Print")
+    assert print_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Print)
+    assert export_labels == ["PDF", "PNG", "JPEG", "SVG"]
     toolbar = window.findChild(QToolBar, "Main")
     assert toolbar is not None
     labels = [action.text() for action in toolbar.actions()]
-    assert "Save PDF" not in labels
+    assert "PDF" not in labels
     assert "Print" not in labels
     sheets = window.findChild(QToolBar, "Sheets")
     assert sheets is not None
-    assert window.toolBarArea(sheets) == Qt.ToolBarArea.TopToolBarArea
-    assert window.toolBarBreak(toolbar)
+    window.close()
+
+
+def test_workspace_keeps_the_right_sidebar_full_height(qapp) -> None:
+    """Open sheets stay left of a sidebar that runs the full workspace height."""
+    del qapp
+    window = MainWindow()
+    window.resize(1400, 860)
+    window.show()
+    assert not window.inspector.isVisible()
+    window._new_sheet()
+    app = QApplication.instance()
+    assert app is not None
+    app.processEvents()
+
+    def _top_left(widget: QWidget):
+        return widget.mapTo(window, widget.rect().topLeft())
+
+    def _bottom_right(widget: QWidget):
+        return widget.mapTo(window, widget.rect().bottomRight())
+
+    paper = window.findChild(QToolBar, "Main")
+    sheets = window.findChild(QToolBar, "Sheets")
+    assert paper is not None and sheets is not None
+    assert abs(_top_left(window.inspector).y() - _top_left(sheets).y()) <= 4
+    assert _bottom_right(window.inspector).y() >= _bottom_right(window.canvas).y() - 4
+    assert window.width() - _bottom_right(window.inspector).x() <= 8
+    assert _bottom_right(sheets).x() <= _top_left(window.inspector).x() + 8
+    assert _top_left(paper).y() >= _bottom_right(window.tabs).y() - 2
+    assert _top_left(window.explorer).y() >= _bottom_right(paper).y() - 2
+    assert _bottom_right(paper).x() <= _top_left(window.inspector).x() + 8
+    assert _top_left(window.explorer).x() < _top_left(window.canvas).x()
+    assert _bottom_right(window.canvas).x() <= _top_left(window.inspector).x() + 8
+    window._close_tab(0)
+    app.processEvents()
+    assert not window.inspector.isVisible()
     window.close()
 
 

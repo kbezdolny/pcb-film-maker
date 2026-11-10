@@ -374,9 +374,17 @@ class FilmDocument(QObject):
         self.selected_layer_id = layer_id
         self._selection_anchor_id = anchor_id if anchor_id in self.selected_stack_ids else self.selected_stack_id
 
-    def add_files(self, paths: list[Path], *, new_stack: bool = False) -> BoardStack:
+    def add_files(
+        self,
+        paths: list[Path],
+        *,
+        new_stack: bool = False,
+        stack_id: str | None = None,
+    ) -> BoardStack:
         self.remember()
-        stack = None if new_stack else self.selected_stack()
+        stack = None
+        if not new_stack:
+            stack = self.stack_by_id(stack_id) if stack_id is not None else self.selected_stack()
         if stack is None:
             stack = BoardStack(name=f"Stack {self._stack_serial}")
             self._stack_serial += 1

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QCloseEvent, QDropEvent, QFontMetrics, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
@@ -18,25 +20,43 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QTabBar,
     QToolBar,
+    QToolButton,
+    QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from pcb_film.document import FilmDocument
-from pcb_film.export import FIT_TO_PAGE_REMINDER, export_pdf, print_document
+from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
+from pcb_film.export import (
+    FIT_TO_PAGE_REMINDER,
+    ExportError,
+    export_jpeg,
+    export_pdf,
+    export_png,
+    export_svg,
+    print_document,
+)
 from pcb_film.gerber_load import GerberLoadError
 from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
 from pcb_film.project_file import ProjectFileError, load_project, save_project
-from pcb_film.ui.file_explorer import FileExplorer
+from pcb_film.recent import RecentProjects
+from pcb_film.ui.file_explorer import FILE_NAME_PX, ROLE_STACK, FileExplorer, shorten_file_name
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas
+from pcb_film.ui.pointing_hand import install_pointing_hand
+from pcb_film.ui.start_page import StartPage
 
 PROJECT_FILTER = "PCB Film (*.pcbf)"
 GERBER_FILTER = (
     "CAM files (*.gbr *.gbl *.gtl *.gbs *.gts *.gbo *.gto *.gbp *.gtp "
     "*.gm1 *.gko *.drl *.xln *.exc *.ger);;All files (*.*)"
 )
+# The inspector opens at this width. The user can still drag the edge.
+_INSPECTOR_WIDTH = 300
 # Arrow keys slide the selection. Shift is for lining a board up, not for crossing the sheet.
 _NUDGE_STEP_MM = 1.0
 _NUDGE_FINE_STEP_MM = 0.1
@@ -74,6 +94,41 @@ class _OpenSheet:
     collapsed: set[str] = field(default_factory=set)
 
 
+class _RecentMenuRow(QWidget):
+    """One Open Recent line: the file name opens it, the cross forgets it."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        self._suppress_open = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 2, 4, 2)
+        layout.setSpacing(8)
+        # A long name keeps its start and its end, so the menu does not grow to the whole string.
+        shown = QFontMetrics(self.font()).elidedText(label, Qt.TextElideMode.ElideMiddle, FILE_NAME_PX)
+        self._name = QLabel(shown)
+        self._name.setToolTip(label)
+        self._name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._remove = QToolButton()
+        self._remove.setText("×")
+        self._remove.setAutoRaise(True)
+        self._remove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._remove.setToolTip("Remove from recent")
+        self._remove.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._remove.setStyleSheet(
+            "QToolButton { border: none; background: transparent; color: #6a6a6a; font-size: 16px; padding: 0 4px; }"
+            "QToolButton:hover { color: palette(window-text); }"
+        )
+        # Press happens before the menu would treat the click as opening the file.
+        self._remove.pressed.connect(self._mark_remove)
+        layout.addWidget(self._name, 1)
+        layout.addWidget(self._remove, 0)
+        self.setStyleSheet("background: transparent;")
+
+    def _mark_remove(self) -> None:
+        self._suppress_open = True
+
+
 def _inside_spin_box(watched: QObject) -> bool:
     widget = watched if isinstance(watched, QWidget) else None
     while widget is not None:
@@ -84,39 +139,38 @@ def _inside_spin_box(watched: QObject) -> bool:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, recent: RecentProjects | None = None) -> None:
         super().__init__()
+        install_pointing_hand()
         self._unit = "mm"
         self._token = 0
         self._guard = False
         self._sheets: list[_OpenSheet] = []
-        first = self._new_open_sheet(FilmDocument(), None)
-        self._active = first
+        self._active: _OpenSheet | None = None
+        self._recent = recent if recent is not None else _recent_store()
         self.resize(1400, 860)
 
-        self.explorer = FileExplorer(first.document)
-        self.canvas = PaperCanvas(first.document)
-        self.inspector = Inspector(first.document)
+        idle = FilmDocument()
+        self.explorer = FileExplorer(idle)
+        self.canvas = PaperCanvas(idle)
+        self.inspector = Inspector(idle)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(self.explorer)
-        splitter.addWidget(self.canvas)
-        splitter.addWidget(self.inspector)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setStretchFactor(2, 0)
-        splitter.setSizes([280, 820, 300])
+        self._home = StartPage()
+        self._home.new_requested.connect(self._new_sheet)
+        self._home.open_requested.connect(self._open_project)
+        self._home.project_chosen.connect(self._open_recent_text)
+        self._home.project_removed.connect(self._forget_recent)
+        self._pages = QStackedWidget()
+        self._pages.addWidget(self._home)
 
         self.tabs = QTabBar()
         self.tabs.setDocumentMode(True)
         self.tabs.setExpanding(False)
         self.tabs.setMovable(True)
         self.tabs.setTabsClosable(True)
-        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.tabs.addTab(self._label(first))
-        self.tabs.setTabData(0, first.token)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.tabs.tabCloseRequested.connect(self._close_tab)
         self.tabs.tabMoved.connect(self._on_tab_moved)
@@ -125,23 +179,23 @@ class MainWindow(QMainWindow):
         sheets.setMovable(False)
         sheets.setFloatable(False)
         sheets.addWidget(self.tabs)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, sheets)
-        self.setCentralWidget(splitter)
+        self._sheet_bar = sheets
 
         self._build_menus()
         self._build_toolbar()
+        self._compose_workspace()
+        self.setCentralWidget(self._pages)
         self._build_stack_shortcuts()
-        self._refresh_title()
         # ShortcutOverride is offered to the focused widget, which inside a spin
         # box is its text field. That field does not claim Up or Down, so without
         # this the nudge shortcut would run instead of changing the number.
+        # The same filter accepts file drops anywhere in this window.
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
         self.explorer.add_files_requested.connect(self._add_files)
         self.explorer.new_stack_requested.connect(self._new_stack)
-
-        self._sync_paper_controls()
+        self._show_home()
 
     def _build_stack_shortcuts(self) -> None:
         # Window shortcuts lose to a text field, so a name box still copies its own text.
@@ -189,6 +243,16 @@ class MainWindow(QMainWindow):
         ):
             event.accept()
             return True
+        if (
+            event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
+            and isinstance(event, QDropEvent)
+            and event.mimeData().hasUrls()
+            and self._drop_reaches_window(watched)
+        ):
+            if event.type() == QEvent.Type.Drop:
+                self._take_drop(event, watched)
+            event.acceptProposedAction()
+            return True
         return super().eventFilter(watched, event)
 
     def _undo(self) -> None:
@@ -215,30 +279,71 @@ class MainWindow(QMainWindow):
         save_as_action.triggered.connect(self._save_as)
         file_menu.addAction(new_action)
         file_menu.addAction(open_action)
+        self._recent_menu = file_menu.addMenu("Open Recent")
+        self._recent_menu.aboutToShow.connect(self._fill_recent_menu)
         file_menu.addSeparator()
         file_menu.addAction(save_action)
         file_menu.addAction(save_as_action)
+        file_menu.addSeparator()
+        export_menu = file_menu.addMenu("Export")
+        print_action = QAction("Print", self)
+        print_action.setShortcut(QKeySequence.StandardKey.Print)
+        print_action.triggered.connect(self._print)
+        file_menu.addAction(print_action)
         close_action = QAction("Close", self)
         close_action.setShortcut(QKeySequence.StandardKey.Close)
         close_action.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
         file_menu.addSeparator()
         file_menu.addAction(close_action)
-
-        export_menu = self.menuBar().addMenu("Export")
-        pdf_action = QAction("Save PDF", self)
+        self._save_action = save_action
+        self._save_as_action = save_as_action
+        self._close_action = close_action
+        pdf_action = QAction("PDF", self)
         pdf_action.triggered.connect(self._save_pdf)
-        print_action = QAction("Print", self)
-        print_action.triggered.connect(self._print)
+        png_action = QAction("PNG", self)
+        png_action.triggered.connect(lambda: self._save_image("png"))
+        jpeg_action = QAction("JPEG", self)
+        jpeg_action.triggered.connect(lambda: self._save_image("jpeg"))
+        svg_action = QAction("SVG", self)
+        svg_action.triggered.connect(lambda: self._save_image("svg"))
         export_menu.addAction(pdf_action)
-        export_menu.addAction(print_action)
+        export_menu.addAction(png_action)
+        export_menu.addAction(jpeg_action)
+        export_menu.addAction(svg_action)
+        self._export_actions = (pdf_action, print_action, png_action, jpeg_action, svg_action)
+
+    def _compose_workspace(self) -> None:
+        """Open sheets, then the file list and paper. The inspector spans all of that."""
+        panes = QSplitter(Qt.Orientation.Horizontal)
+        panes.addWidget(self.explorer)
+        panes.addWidget(self.canvas)
+        panes.setStretchFactor(0, 0)
+        panes.setStretchFactor(1, 1)
+        panes.setSizes([280, 820])
+
+        left = QWidget()
+        column = QVBoxLayout(left)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self._sheet_bar)
+        column.addWidget(self._paper_bar)
+        column.addWidget(panes, 1)
+
+        workspace = QSplitter(Qt.Orientation.Horizontal)
+        workspace.addWidget(left)
+        workspace.addWidget(self.inspector)
+        workspace.setStretchFactor(0, 1)
+        workspace.setStretchFactor(1, 0)
+        workspace.setSizes([1100, _INSPECTOR_WIDTH])
+        self.inspector.setMinimumWidth(240)
+        self._workspace = workspace
+        self._pages.addWidget(workspace)
 
     def _build_toolbar(self) -> None:
-        # The sheet tabs stay on the row under the menus. Paper starts the next row.
-        self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
+        # Paper stays under the open sheets, and stops at the right sidebar.
         bar = QToolBar("Main")
         bar.setObjectName("Main")
         bar.setMovable(False)
-        self.addToolBar(bar)
 
         bar.addWidget(QLabel(" Paper "))
         self.preset_combo = QComboBox()
@@ -273,6 +378,7 @@ class MainWindow(QMainWindow):
         scale = QLabel("  Scale locked 1:1 mm")
         scale.setStyleSheet("color: #333; font-weight: 600;")
         bar.addWidget(scale)
+        self._paper_bar = bar
 
     def _sync_paper_controls(self) -> None:
         page = self.document.page
@@ -311,6 +417,7 @@ class MainWindow(QMainWindow):
 
     def _on_unit_changed(self, unit: str) -> None:
         self._unit = unit
+        self.canvas.set_display_unit(unit)
         self._sync_paper_controls()
         self.inspector.set_display_unit(unit)
 
@@ -354,10 +461,14 @@ class MainWindow(QMainWindow):
 
     @property
     def document(self) -> FilmDocument:
+        if self._active is None:
+            raise RuntimeError("No sheet is open.")
         return self._active.document
 
     @property
     def _project_path(self) -> Path | None:
+        if self._active is None:
+            return None
         return self._active.path
 
     @_project_path.setter
@@ -365,6 +476,9 @@ class MainWindow(QMainWindow):
         self._active.path = self._resolved(value)
 
     def _refresh_title(self) -> None:
+        if self._active is None:
+            self.setWindowTitle("PCB Film")
+            return
         self.setWindowTitle(f"{self._label(self._active)} — PCB Film")
 
     def _new_sheet(self) -> None:
@@ -386,13 +500,16 @@ class MainWindow(QMainWindow):
                 sheet = self._sheet_at(index)
                 if sheet.path == resolved:
                     self.tabs.setCurrentIndex(index)
+                    self._recent.remember(resolved)
                     return True
         try:
             loaded = load_project(path)
         except (ProjectFileError, OSError) as exc:
             QMessageBox.warning(self, "Could not open", str(exc))
             return False
-        if self._active.path is None and not self.document.is_dirty():
+        if resolved is not None:
+            self._recent.remember(resolved)
+        if self._active is not None and self._active.path is None and not self.document.is_dirty():
             self.document.replace_sheet(loaded.page, loaded.stacks, loaded.stack_serial)
             self._active.path = resolved
             self._sync_paper_controls()
@@ -446,6 +563,7 @@ class MainWindow(QMainWindow):
             return False
         self._project_path = path
         self.document.mark_clean()
+        self._recent.remember(path)
         self._refresh_tabs()
         self._refresh_title()
         return True
@@ -530,7 +648,8 @@ class MainWindow(QMainWindow):
             self._guard = False
         self._sheets.remove(sheet)
         if self.tabs.count() == 0:
-            self._add_sheet(FilmDocument(), None)
+            self._active = None
+            self._show_home()
             return
         if sheet is self._active:
             self._active = self._sheet_at(self.tabs.currentIndex())
@@ -557,21 +676,51 @@ class MainWindow(QMainWindow):
 
     def _show_active(self) -> None:
         sheet = self._active
+        if sheet is None:
+            self._show_home()
+            return
+        self._pages.setCurrentWidget(self._workspace)
+        self._sync_sheet_actions(True)
         self.explorer.set_document(sheet.document, sheet.collapsed)
         self.canvas.set_document(sheet.document)
+        self.canvas.set_display_unit(self._unit)
         self.canvas.apply_view(sheet.fitted, sheet.zoom, sheet.pan_x, sheet.pan_y)
         self.inspector.set_document(sheet.document)
+        self.inspector.set_display_unit(self._unit)
         self._sync_paper_controls()
         self._refresh_title()
 
+    def _show_home(self) -> None:
+        self._home.set_entries(self._recent.entries())
+        self._pages.setCurrentWidget(self._home)
+        self._sync_sheet_actions(False)
+        self.setWindowTitle("PCB Film")
+
+    def _sync_sheet_actions(self, enabled: bool) -> None:
+        self._save_action.setEnabled(enabled)
+        self._save_as_action.setEnabled(enabled)
+        self._close_action.setEnabled(enabled)
+        for action in self._export_actions:
+            action.setEnabled(enabled)
+        for shortcut in self._stack_shortcuts:
+            shortcut.setEnabled(enabled)
+
     def _store_view(self) -> None:
         sheet = self._active
+        if sheet is None:
+            return
         sheet.fitted, sheet.zoom, sheet.pan_x, sheet.pan_y = self.canvas.capture_view()
         sheet.collapsed = self.explorer.collapsed_ids()
 
     def _refresh_tabs(self) -> None:
         for index in range(self.tabs.count()):
-            self.tabs.setTabText(index, self._label(self._sheet_at(index)))
+            label = self._label(self._sheet_at(index))
+            base = label[:-1] if label.endswith("*") else label
+            shown = shorten_file_name(base)
+            if label.endswith("*"):
+                shown += "*"
+            self.tabs.setTabText(index, shown)
+            self.tabs.setTabToolTip(index, label)
 
     def _label(self, sheet: _OpenSheet) -> str:
         if sheet.path is not None:
@@ -605,11 +754,188 @@ class MainWindow(QMainWindow):
             return Path(path)
 
     def _save_pdf(self) -> None:
-        path, _filter = QFileDialog.getSaveFileName(self, "Save film PDF", "film.pdf", "PDF (*.pdf)")
+        self._save_image("pdf")
+
+    def _save_image(self, kind: str) -> None:
+        if self._active is None:
+            return
+        title, suggested, name_filter, suffix, export = _IMAGE_EXPORTS[kind]
+        path, _filter = QFileDialog.getSaveFileName(self, title, suggested, name_filter)
         if not path:
             return
-        export_pdf(self.document, Path(path))
+        chosen = Path(path)
+        if chosen.suffix.lower() != suffix:
+            chosen = chosen.with_suffix(suffix)
+        try:
+            export(self.document, chosen)
+        except (ExportError, OSError) as exc:
+            QMessageBox.warning(self, "Could not export", str(exc))
 
     def _print(self) -> None:
+        if self._active is None:
+            return
         if print_document(self.document, self):
             QMessageBox.information(self, "Print", FIT_TO_PAGE_REMINDER)
+
+    def _fill_recent_menu(self) -> None:
+        self._recent_menu.clear()
+        entries = self._recent.entries()
+        if not entries:
+            empty = self._recent_menu.addAction("No recent projects")
+            empty.setEnabled(False)
+        for entry in entries:
+            label = entry.path.name
+            if not entry.path.is_file():
+                label += " (missing)"
+            path = str(entry.path)
+            action = QWidgetAction(self._recent_menu)
+            row = _RecentMenuRow(label)
+            row._remove.clicked.connect(lambda _checked=False, path=path: self._forget_recent(path))
+            action.setDefaultWidget(row)
+            action.triggered.connect(lambda _checked=False, path=path, row=row: self._open_recent_row(path, row))
+            self._recent_menu.addAction(action)
+        self._recent_menu.addSeparator()
+        clear = self._recent_menu.addAction("Clear Recent")
+        clear.setEnabled(bool(entries))
+        clear.triggered.connect(self._clear_recent)
+
+    def _clear_recent(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "PCB Film",
+            "Clear the recent list?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._recent.clear()
+        self._show_recent()
+
+    def _forget_recent(self, path: str) -> None:
+        """Drop one project from the recent list. The click that asked is still on its button."""
+        self._recent.remove(Path(path))
+        QTimer.singleShot(0, self._show_recent)
+
+    def _show_recent(self) -> None:
+        self._home.set_entries(self._recent.entries())
+        if self._recent_menu.isVisible():
+            self._fill_recent_menu()
+
+    def _open_recent_row(self, path: str, row: _RecentMenuRow) -> None:
+        if row._suppress_open:
+            return
+        self._open_recent_text(path)
+
+    def _open_recent_text(self, path: str) -> None:
+        self._open_recent(Path(path))
+
+    def _open_recent(self, path: Path) -> None:
+        if not path.is_file():
+            self._warn_missing(path)
+            return
+        self.open_project(path)
+
+    def _warn_missing(self, path: Path) -> None:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("PCB Film")
+        box.setText(f"Could not find {path.name}.")
+        box.setInformativeText(str(path))
+        remove = box.addButton("Remove", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Ok)
+        box.exec()
+        if box.clickedButton() is remove:
+            self._recent.remove(path)
+            self._home.set_entries(self._recent.entries())
+
+    def _import_paths(
+        self,
+        paths: list[Path],
+        *,
+        stack_id: str | None = None,
+        place: QPointF | None = None,
+    ) -> None:
+        """Open projects, or import Gerber files onto the active sheet."""
+        kind = classify_paths(paths)
+        if kind is None:
+            return
+        if isinstance(kind, RejectedDrop):
+            QMessageBox.warning(self, "Could not import", kind.reason)
+            return
+        if isinstance(kind, ProjectDrop):
+            for path in kind.paths:
+                self.open_project(path)
+            return
+        assert isinstance(kind, GerberDrop)
+        created = self._active is None
+        if created:
+            self._new_sheet()
+            stack_id = None
+            place = None
+        try:
+            if stack_id:
+                self.document.add_files(list(kind.paths), stack_id=stack_id)
+            else:
+                stack = self.document.add_files(list(kind.paths), new_stack=True)
+                if place is not None:
+                    stack.x_mm = place.x()
+                    stack.y_mm = place.y()
+                    self.document.notify_changed()
+        except GerberLoadError as exc:
+            QMessageBox.warning(self, "Could not import", str(exc))
+
+    def _take_drop(self, event: QDropEvent, watched: QObject) -> None:
+        paths = []
+        for url in event.mimeData().urls():
+            local = url.toLocalFile()
+            if local:
+                paths.append(Path(local))
+        stack_id, place = self._drop_target(watched, event)
+        self._import_paths(paths, stack_id=stack_id, place=place)
+
+    def _drop_target(self, watched: QObject, event: QDropEvent) -> tuple[str | None, QPointF | None]:
+        if self._active is None or not isinstance(watched, QWidget):
+            return None, None
+        global_pos = watched.mapToGlobal(event.position().toPoint())
+        if self.canvas.isVisible():
+            local = self.canvas.mapFromGlobal(global_pos)
+            if self.canvas.rect().contains(local):
+                return None, self.canvas.mm_from_widget(local)
+        viewport = self.explorer.list.viewport()
+        if self.explorer.isVisible():
+            local = viewport.mapFromGlobal(global_pos)
+            if viewport.rect().contains(local):
+                item = self.explorer.list.itemAt(local)
+                if item is not None:
+                    stack_id = item.data(ROLE_STACK)
+                    if isinstance(stack_id, str):
+                        return stack_id, None
+        return None, None
+
+    def _drop_reaches_window(self, watched: QObject) -> bool:
+        widget = watched if isinstance(watched, QWidget) else None
+        while widget is not None:
+            if isinstance(widget, QDialog):
+                return False
+            if widget is self:
+                return True
+            widget = widget.parentWidget()
+        return False
+
+
+def _recent_store() -> RecentProjects:
+    # The test suite runs offscreen. Keep that list out of the real settings.
+    app = QApplication.instance()
+    if app is not None and app.platformName() == "offscreen":
+        path = Path(tempfile.gettempdir()) / "pcb-film-test-recent.ini"
+        return RecentProjects(QSettings(str(path), QSettings.Format.IniFormat))
+    return RecentProjects.standard()
+
+
+_IMAGE_EXPORTS = {
+    "pdf": ("Save film PDF", "film.pdf", "PDF (*.pdf)", ".pdf", export_pdf),
+    "png": ("Save film PNG", "film.png", "PNG (*.png)", ".png", export_png),
+    "jpeg": ("Save film JPEG", "film.jpg", "JPEG (*.jpg)", ".jpg", export_jpeg),
+    "svg": ("Save film SVG", "film.svg", "SVG (*.svg)", ".svg", export_svg),
+}
