@@ -1,0 +1,318 @@
+"""Export choices: which stacks, what the file contains, and the names it is given."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from PySide6.QtGui import QImage, QImageReader
+from PySide6.QtWidgets import QDialog, QFileDialog
+
+from pcb_film.document import FilmDocument
+from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
+from pcb_film.export_plan import (
+    ExportSettings,
+    content_bounds,
+    export_file_names,
+    plan_export,
+    sanitize_stack_name,
+    settings_after_format,
+    settings_after_per_stack,
+)
+from pcb_film.page import MM_PER_INCH
+from pcb_film.render import stack_drawing_bounds
+from pcb_film.stack import BoardStack
+from pcb_film.ui.export_dialog import ExportDialog
+from pcb_film.ui.main_window import MainWindow
+
+
+def _board(document: FilmDocument, fixture_dir: Path, name: str | None = None):
+    stack = document.add_files(
+        [fixture_dir / "board-F_Cu.gbr", fixture_dir / "board-Edge_Cuts.gbr"],
+        new_stack=True,
+    )
+    if name is not None:
+        stack.name = name
+    return stack
+
+
+def _view_box(text: str) -> tuple[float, float, float, float]:
+    match = re.search(r'viewBox="([^"]+)"', text)
+    assert match is not None
+    return tuple(float(part) for part in match.group(1).split())  # type: ignore[return-value]
+
+
+def test_names_keep_spaces_and_drop_illegal_characters() -> None:
+    assert sanitize_stack_name("Stack 1") == "Stack 1"
+    assert sanitize_stack_name("a/b:c") == "a-b-c"
+    assert sanitize_stack_name("Power. ") == "Power"
+    assert sanitize_stack_name("   ") == "stack"
+    assert sanitize_stack_name("") == "stack"
+
+    first, second, third = BoardStack(name="Power"), BoardStack(name="Power"), BoardStack(name="a/b")
+    assert export_file_names("amp", [first, second, third], ".svg") == [
+        "amp_Power.svg",
+        "amp_Power-2.svg",
+        "amp_a-b.svg",
+    ]
+
+
+def test_format_change_and_split_set_whole_paper() -> None:
+    current = ExportSettings()
+    svg = settings_after_format(current, "svg")
+    assert svg.whole_paper is False
+    assert settings_after_format(svg, "pdf").whole_paper is True
+    split = settings_after_per_stack(ExportSettings("pdf", True, False, 1200), True)
+    assert split.per_stack is True
+    assert split.whole_paper is False
+    assert split.dpi == 1200
+    assert settings_after_format(split, "png").whole_paper is False
+    restored = settings_after_per_stack(split, False)
+    assert restored.whole_paper is True
+    assert settings_after_per_stack(ExportSettings("svg", False, True, 600), False).whole_paper is False
+
+
+def test_hidden_and_empty_stacks_are_left_out(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    board = _board(document, fixture_dir, "Board")
+    empty = document.create_stack()
+    empty.name = "Empty"
+    board.visible = False
+    document.select(None)
+    plan = plan_export(document)
+    assert plan.written == ()
+    assert plan.outside == ()
+
+    board.visible = True
+    document.select(empty.id)
+    plan = plan_export(document)
+    assert plan.written == ()
+    assert plan.outside == ()
+
+
+def test_a_board_past_the_edge_is_skipped_and_a_flush_board_is_kept(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    board = _board(document, fixture_dir, "Board")
+    width, height = board.size_mm()
+    document.page.set_custom(width, height)
+    board.x_mm = 0.0
+    board.y_mm = 0.0
+    document.select(None)
+    assert plan_export(document).written == (board,)
+
+    board.x_mm = -1e-6
+    assert plan_export(document).written == (board,)
+
+    board.x_mm = -0.2
+    plan = plan_export(document)
+    assert plan.written == ()
+    assert plan.outside == (board,)
+
+    board.x_mm = 1.0
+    assert plan_export(document).outside == (board,)
+
+
+def test_marks_outside_the_sheet_do_not_skip_the_board(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    board = _board(document, fixture_dir, "Board")
+    width, height = board.size_mm()
+    document.page.set_custom(width, height)
+    board.x_mm = 0.0
+    board.y_mm = 0.0
+    document.select(None)
+    assert plan_export(document).written == (board,)
+    bounds = stack_drawing_bounds(board)
+    # The name sits 7 mm above the board: 3.4 mm of marks, the 0.6 mm gap, and a 3 mm band.
+    assert bounds.top() == pytest.approx(board.y_mm - 7.0, abs=0.02)
+    assert bounds.left() == pytest.approx(board.x_mm - 3.525, abs=0.02)
+
+
+def test_selection_limits_the_file_and_gaps_stay(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    first = _board(document, fixture_dir, "First")
+    second = _board(document, fixture_dir, "Second")
+    document.select(first.id)
+    assert plan_export(document).written == (first,)
+
+    document.select(None)
+    second.x_mm = first.x_mm + 80.0
+    before = content_bounds([first, second]).width()
+    second.x_mm += 30.0
+    after = content_bounds([first, second]).width()
+    assert after == pytest.approx(before + 30.0)
+
+
+def test_content_svg_is_the_drawing_and_skips_a_board_off_the_sheet(qapp, fixture_dir: Path, tmp_path: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    document.page.set_custom(120.0, 90.0)
+    board = _board(document, fixture_dir, "Board")
+    board.x_mm = 10.0
+    board.y_mm = 12.0
+    outside = _board(document, fixture_dir, "Outside")
+    outside.x_mm = 200.0
+    outside.y_mm = 12.0
+    document.select(None)
+    plan = plan_export(document)
+    assert [stack.name for stack in plan.outside] == ["Outside"]
+
+    dest = tmp_path / "film.svg"
+    export_svg(document, dest, stacks=list(plan.written), whole_paper=False)
+    left, top, width, height = _view_box(dest.read_text(encoding="utf-8"))
+    bounds = content_bounds(plan.written)
+    assert left == pytest.approx(0.0)
+    assert top == pytest.approx(0.0)
+    assert width == pytest.approx(bounds.width(), abs=0.05)
+    assert height == pytest.approx(bounds.height(), abs=0.05)
+    assert width < 120.0
+
+
+def test_content_png_is_transparent_and_jpeg_is_white(qapp, fixture_dir: Path, tmp_path: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    document.page.set_custom(80.0, 60.0)
+    board = _board(document, fixture_dir, "Board")
+    board.x_mm = 5.0
+    board.y_mm = 5.0
+    document.select(None)
+    stacks = list(plan_export(document).written)
+    bounds = content_bounds(stacks)
+
+    png = tmp_path / "film.png"
+    export_png(document, png, stacks=stacks, whole_paper=False, dpi=300)
+    loaded = QImage(str(png))
+    assert loaded.size().toTuple() == raster_pixel_size(bounds.width(), bounds.height(), 300)
+    assert loaded.pixelColor(0, 0).alpha() == 0
+    dpm = round(300 / (MM_PER_INCH / 1000.0))
+    assert loaded.dotsPerMeterX() == pytest.approx(dpm, abs=1)
+
+    jpeg = tmp_path / "film.jpg"
+    export_jpeg(document, jpeg, stacks=stacks, whole_paper=False, dpi=300)
+    jpeg_loaded = QImage(str(jpeg))
+    assert jpeg_loaded.pixelColor(0, 0).red() == 255
+    assert QImageReader(str(jpeg)).size() == jpeg_loaded.size()
+
+
+def test_oversized_raster_names_the_chosen_density(qapp, tmp_path: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    document.page.set_custom(400.0, 400.0)
+    dest = tmp_path / "huge.png"
+    with pytest.raises(ExportError, match="1200 DPI"):
+        export_png(document, dest, dpi=1200)
+    assert not dest.exists()
+
+
+def test_dialog_follows_the_format_and_the_split(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    board = _board(document, fixture_dir, "Power")
+    document.page.set_custom(80.0, 60.0)
+    board.x_mm = 5.0
+    board.y_mm = 5.0
+    document.select(None)
+    dialog = ExportDialog(document, "amp", ExportSettings())
+    assert dialog.settings() == ExportSettings()
+    assert dialog._file.text() == "amp.pdf"
+
+    dialog._format.setCurrentIndex(dialog._format.findData("svg"))
+    assert dialog.settings().kind == "svg"
+    assert dialog.settings().whole_paper is False
+    assert dialog._file.text() == "amp.svg"
+
+    dialog._per_stack.setChecked(True)
+    assert dialog.settings().per_stack is True
+    assert dialog.settings().whole_paper is False
+    assert not dialog._whole.isEnabled()
+    assert dialog._file.text() == "amp_Power.svg"
+
+    dialog._per_stack.setChecked(False)
+    assert dialog.settings().whole_paper is False
+    dialog._format.setCurrentIndex(dialog._format.findData("pdf"))
+    assert dialog.settings().whole_paper is True
+
+    dialog._format.setCurrentIndex(dialog._format.findData("png"))
+    dialog._dpi.setCurrentIndex(dialog._dpi.findData(1200))
+    assert dialog.settings().dpi == 1200
+    dialog._format.setCurrentIndex(dialog._format.findData("svg"))
+    assert not dialog._dpi.isEnabled()
+    assert dialog.settings().dpi == 1200
+    dialog.close()
+
+
+def test_outside_stacks_are_highlighted(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    document.page.set_custom(80.0, 60.0)
+    board = _board(document, fixture_dir, "Hung")
+    board.x_mm = 70.0
+    board.y_mm = 5.0
+    document.select(None)
+    dialog = ExportDialog(document, "amp", ExportSettings())
+    assert "Hung" in dialog._outside.text()
+    assert "font-weight: 600" in dialog._outside_caption.styleSheet()
+    assert "background" in dialog._outside.styleSheet()
+    dialog.close()
+
+
+def test_a_finished_export_is_remembered_and_a_cancelled_one_is_not(
+    monkeypatch, qapp, fixture_dir: Path, tmp_path: Path
+) -> None:
+    del qapp
+    window = MainWindow()
+    window._new_sheet()
+    window._project_path = tmp_path / "amp.pcbf"
+    window.document.page.set_custom(80.0, 60.0)
+    board = _board(window.document, fixture_dir, "Power")
+    board.x_mm = 5.0
+    board.y_mm = 5.0
+    window.document.select(None)
+
+    class _Accepted:
+        def exec(self) -> QDialog.DialogCode:
+            return QDialog.DialogCode.Accepted
+
+        def settings(self) -> ExportSettings:
+            return ExportSettings("svg", False, False, 600)
+
+        def plan(self):
+            return plan_export(window.document)
+
+    monkeypatch.setattr("pcb_film.ui.main_window.ExportDialog", lambda *args, **kwargs: _Accepted())
+    dest = tmp_path / "out.svg"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(dest), "SVG (*.svg)"))
+    window._export()
+    assert dest.is_file()
+    assert window._export_settings == ExportSettings("svg", False, False, 600)
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: ("", ""))
+    window._export()
+    assert window._export_settings.kind == "svg"
+    window.close()
+
+
+def test_a_split_that_fails_keeps_the_files_already_written(qapp, fixture_dir: Path, tmp_path: Path) -> None:
+    del qapp
+    window = MainWindow()
+    window._new_sheet()
+    window.document.page.set_custom(80.0, 60.0)
+    first = _board(window.document, fixture_dir, "First")
+    second = _board(window.document, fixture_dir, "Second")
+    first.x_mm = 4.0
+    first.y_mm = 4.0
+    second.x_mm = 4.0
+    second.y_mm = 30.0
+    window.document.select(None)
+    plan = plan_export(window.document)
+    settings = ExportSettings("png", False, True, 300)
+    written = tmp_path / "first.png"
+    with pytest.raises(ExportError):
+        window._write_export(settings, plan, [written, tmp_path])
+    assert written.is_file()
+    assert window._export_settings == ExportSettings()
+    window.close()

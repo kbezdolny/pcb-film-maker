@@ -375,12 +375,12 @@ def test_save_pdf_and_print_live_in_the_file_menu(qapp) -> None:
     assert list(menus) == ["File"]
     file_menu = menus["File"]
     file_labels = [action.text() for action in file_menu.actions() if not action.isSeparator()]
-    export = next(action.menu() for action in file_menu.actions() if action.text() == "Export")
-    export_labels = [action.text() for action in export.actions()]
+    export = next(action for action in file_menu.actions() if action.text() == "Export")
+    assert export.menu() is None
+    assert export.shortcut() == QKeySequence("Ctrl+E")
     assert file_labels == ["New", "Open", "Open Recent", "Save", "Save As", "Export", "Print", "Close"]
     print_action = next(action for action in file_menu.actions() if action.text() == "Print")
     assert print_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Print)
-    assert export_labels == ["PDF", "PNG", "JPEG", "SVG"]
     toolbar = window.findChild(QToolBar, "Main")
     assert toolbar is not None
     labels = [action.text() for action in toolbar.actions()]

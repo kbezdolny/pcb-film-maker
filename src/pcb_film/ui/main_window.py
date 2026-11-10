@@ -40,6 +40,15 @@ from pcb_film.export import (
     export_svg,
     print_document,
 )
+from pcb_film.export_plan import (
+    EXPORT_EXTENSIONS,
+    ExportPlan,
+    ExportSettings,
+    export_file_names,
+    one_file_name,
+    sample_export_name,
+)
+from pcb_film.ui.export_dialog import ExportDialog
 from pcb_film.gerber_load import GerberLoadError
 from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
 from pcb_film.project_file import ProjectFileError, load_project, save_project
@@ -148,6 +157,7 @@ class MainWindow(QMainWindow):
         self._sheets: list[_OpenSheet] = []
         self._active: _OpenSheet | None = None
         self._recent = recent if recent is not None else _recent_store()
+        self._export_settings = ExportSettings()
         self.resize(1400, 860)
 
         idle = FilmDocument()
@@ -285,7 +295,10 @@ class MainWindow(QMainWindow):
         file_menu.addAction(save_action)
         file_menu.addAction(save_as_action)
         file_menu.addSeparator()
-        export_menu = file_menu.addMenu("Export")
+        export_action = QAction("Export", self)
+        export_action.setShortcut(QKeySequence("Ctrl+E"))
+        export_action.triggered.connect(self._export)
+        file_menu.addAction(export_action)
         print_action = QAction("Print", self)
         print_action.setShortcut(QKeySequence.StandardKey.Print)
         print_action.triggered.connect(self._print)
@@ -298,19 +311,7 @@ class MainWindow(QMainWindow):
         self._save_action = save_action
         self._save_as_action = save_as_action
         self._close_action = close_action
-        pdf_action = QAction("PDF", self)
-        pdf_action.triggered.connect(self._save_pdf)
-        png_action = QAction("PNG", self)
-        png_action.triggered.connect(lambda: self._save_image("png"))
-        jpeg_action = QAction("JPEG", self)
-        jpeg_action.triggered.connect(lambda: self._save_image("jpeg"))
-        svg_action = QAction("SVG", self)
-        svg_action.triggered.connect(lambda: self._save_image("svg"))
-        export_menu.addAction(pdf_action)
-        export_menu.addAction(png_action)
-        export_menu.addAction(jpeg_action)
-        export_menu.addAction(svg_action)
-        self._export_actions = (pdf_action, print_action, png_action, jpeg_action, svg_action)
+        self._export_actions = (export_action, print_action)
 
     def _compose_workspace(self) -> None:
         """Open sheets, then the file list and paper. The inspector spans all of that."""
@@ -753,23 +754,111 @@ class MainWindow(QMainWindow):
         except OSError:
             return Path(path)
 
-    def _save_pdf(self) -> None:
-        self._save_image("pdf")
+    def _project_token(self) -> str:
+        """The `.pcbf` stem, or the unsaved tab title, with no dirty mark."""
+        sheet = self._active
+        if sheet is None:
+            return "Untitled"
+        if sheet.path is not None:
+            return sheet.path.stem or "Untitled"
+        blanks = [item for item in self._sheets_in_tab_order() if item.path is None]
+        if not any(item is sheet for item in blanks):
+            blanks.append(sheet)
+        if len(blanks) == 1:
+            return "Untitled"
+        return f"Untitled-{blanks.index(sheet) + 1}"
 
-    def _save_image(self, kind: str) -> None:
+    def _export(self) -> None:
         if self._active is None:
             return
-        title, suggested, name_filter, suffix, export = _IMAGE_EXPORTS[kind]
-        path, _filter = QFileDialog.getSaveFileName(self, title, suggested, name_filter)
-        if not path:
+        token = self._project_token()
+        dialog = ExportDialog(self.document, token, self._export_settings, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        chosen = Path(path)
-        if chosen.suffix.lower() != suffix:
-            chosen = chosen.with_suffix(suffix)
+        settings = dialog.settings()
+        plan = dialog.plan()
+        if not plan.written and not plan.outside:
+            QMessageBox.information(self, "Export", "Nothing to export.")
+            return
+        if plan.outside and not self._confirm_outside(plan):
+            return
+        paths = self._choose_export_paths(token, settings, plan)
+        if not paths:
+            return
+        if not self._confirm_replace(paths):
+            return
         try:
-            export(self.document, chosen)
+            self._write_export(settings, plan, paths)
         except (ExportError, OSError) as exc:
             QMessageBox.warning(self, "Could not export", str(exc))
+            return
+        self._export_settings = settings
+
+    def _confirm_outside(self, plan: ExportPlan) -> bool:
+        """Warn about stacks left off the sheet. False means write nothing."""
+        names = "\n".join(stack.name for stack in plan.outside)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Export")
+        box.setText("These stacks are outside the paper and will be skipped.")
+        if not plan.written:
+            box.setInformativeText(f"{names}\n\nNothing will be exported.")
+            box.exec()
+            return False
+        box.setInformativeText(names)
+        continue_button = box.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        return box.clickedButton() is continue_button
+
+    def _choose_export_paths(self, token: str, settings: ExportSettings, plan: ExportPlan) -> list[Path]:
+        extension = EXPORT_EXTENSIONS[settings.kind]
+        if settings.per_stack and len(plan.written) >= 2:
+            folder = QFileDialog.getExistingDirectory(self, "Export stacks")
+            if not folder:
+                return []
+            return [Path(folder) / name for name in export_file_names(token, plan.written, extension)]
+        suggested = sample_export_name(token, plan.written, kind=settings.kind, per_stack=settings.per_stack)
+        if not suggested:
+            suggested = one_file_name(token, extension)
+        label = _KIND_LABELS[settings.kind]
+        path, _selected = QFileDialog.getSaveFileName(
+            self,
+            "Export",
+            suggested,
+            f"{label} (*{extension})",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not path:
+            return []
+        chosen = Path(path)
+        if chosen.suffix.lower() != extension:
+            chosen = chosen.with_suffix(extension)
+        return [chosen]
+
+    def _confirm_replace(self, paths: list[Path]) -> bool:
+        existing = [path for path in paths if path.exists()]
+        if not existing:
+            return True
+        if len(existing) == 1:
+            text = f"{existing[0].name} already exists. Replace it?"
+        else:
+            text = "Some of these files already exist. Replace them?"
+        answer = QMessageBox.question(
+            self,
+            "Export",
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _write_export(self, settings: ExportSettings, plan: ExportPlan, paths: list[Path]) -> None:
+        if settings.per_stack:
+            for stack, path in zip(plan.written, paths, strict=True):
+                _write_one(self.document, settings, [stack], path, whole_paper=False)
+            return
+        _write_one(self.document, settings, list(plan.written), paths[0], whole_paper=settings.whole_paper)
 
     def _print(self) -> None:
         if self._active is None:
@@ -933,9 +1022,17 @@ def _recent_store() -> RecentProjects:
     return RecentProjects.standard()
 
 
-_IMAGE_EXPORTS = {
-    "pdf": ("Save film PDF", "film.pdf", "PDF (*.pdf)", ".pdf", export_pdf),
-    "png": ("Save film PNG", "film.png", "PNG (*.png)", ".png", export_png),
-    "jpeg": ("Save film JPEG", "film.jpg", "JPEG (*.jpg)", ".jpg", export_jpeg),
-    "svg": ("Save film SVG", "film.svg", "SVG (*.svg)", ".svg", export_svg),
-}
+_KIND_LABELS = {"pdf": "PDF", "png": "PNG", "jpeg": "JPEG", "svg": "SVG"}
+
+
+def _write_one(document, settings: ExportSettings, stacks: list, path: Path, *, whole_paper: bool) -> None:
+    if settings.kind == "pdf":
+        export_pdf(document, path, stacks=stacks, whole_paper=whole_paper)
+    elif settings.kind == "png":
+        export_png(document, path, stacks=stacks, whole_paper=whole_paper, dpi=settings.dpi)
+    elif settings.kind == "jpeg":
+        export_jpeg(document, path, stacks=stacks, whole_paper=whole_paper, dpi=settings.dpi)
+    elif settings.kind == "svg":
+        export_svg(document, path, stacks=stacks, whole_paper=whole_paper)
+    else:
+        raise ExportError(f"Unknown export format {settings.kind}.")
