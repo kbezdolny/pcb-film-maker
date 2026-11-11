@@ -23,7 +23,7 @@ from pcb_film.ui.file_explorer import FILE_NAME_PX
 # The start column stays a narrow centered strip, not a full-width bar.
 _PANEL_RATIO = 0.30
 _MISSING = "#8a8a8a"
-_MUTED = "#6a6a6a"
+_MUTED = "palette(placeholder-text)"
 
 
 def _format_used(used_at: str) -> str:
@@ -91,7 +91,8 @@ class _RecentRow(QWidget):
         self._remove.setToolTip("Remove from recent")
         self._remove.setCursor(Qt.CursorShape.PointingHandCursor)
         self._remove.setStyleSheet(
-            "QToolButton { border: none; background: transparent; color: #6a6a6a; font-size: 16px; padding: 0 4px; }"
+            "QToolButton { border: none; background: transparent; color: palette(placeholder-text);"
+            " font-size: 16px; padding: 0 4px; }"
             "QToolButton:hover { color: palette(window-text); }"
         )
         self._remove.clicked.connect(self.remove_requested.emit)
@@ -152,7 +153,7 @@ class StartPage(QWidget):
         self._list.setStyleSheet(
             "QListWidget { background: transparent; outline: none; }"
             "QListWidget::item { border-radius: 6px; }"
-            "QListWidget::item:hover { background: rgba(0, 0, 0, 0.04); }"
+            "QListWidget::item:hover { background: palette(alternate-base); }"
             "QListWidget::item:selected, QListWidget::item:selected:!active {"
             " background: rgba(30, 120, 220, 0.10);"
             " color: palette(text);"

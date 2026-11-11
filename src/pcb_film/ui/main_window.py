@@ -5,7 +5,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QDropEvent, QFontMetrics, QKeyEvent, QKeySequence, QShortcut
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QDropEvent,
+    QFontMetrics,
+    QKeyEvent,
+    QKeySequence,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -51,12 +60,14 @@ from pcb_film.export_plan import (
 from pcb_film.ui.export_dialog import ExportDialog
 from pcb_film.gerber_load import GerberLoadError
 from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
+from pcb_film.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.recent import RecentProjects
 from pcb_film.ui.file_explorer import FILE_NAME_PX, ROLE_STACK, FileExplorer, shorten_file_name
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas
 from pcb_film.ui.pointing_hand import install_pointing_hand
+from pcb_film.ui.settings_dialog import SettingsDialog
 from pcb_film.ui.start_page import StartPage
 
 PROJECT_FILTER = "PCB Film (*.pcbf)"
@@ -66,15 +77,6 @@ GERBER_FILTER = (
 )
 # The inspector opens at this width. The user can still drag the edge.
 _INSPECTOR_WIDTH = 300
-# Arrow keys slide the selection. Shift is for lining a board up, not for crossing the sheet.
-_NUDGE_STEP_MM = 1.0
-_NUDGE_FINE_STEP_MM = 0.1
-_NUDGE_ARROWS = (
-    ("Left", -1.0, 0.0),
-    ("Right", 1.0, 0.0),
-    ("Up", 0.0, -1.0),
-    ("Down", 0.0, 1.0),
-)
 _ARROW_KEYS = frozenset(
     {
         Qt.Key.Key_Left,
@@ -87,20 +89,6 @@ _ARROW_KEYS = frozenset(
 
 def _is_arrow_key(event: QKeyEvent) -> bool:
     return event.key() in _ARROW_KEYS
-
-
-def _close_shortcuts() -> list[QKeySequence]:
-    """Ctrl+W, then the platform Close key. On Windows that key is Ctrl+F4."""
-    sequences = [QKeySequence("Ctrl+W"), *QKeySequence.keyBindings(QKeySequence.StandardKey.Close)]
-    unique: list[QKeySequence] = []
-    seen: set[str] = set()
-    for sequence in sequences:
-        text = sequence.toString()
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        unique.append(sequence)
-    return unique
 
 
 @dataclass
@@ -139,7 +127,8 @@ class _RecentMenuRow(QWidget):
         self._remove.setToolTip("Remove from recent")
         self._remove.setCursor(Qt.CursorShape.PointingHandCursor)
         self._remove.setStyleSheet(
-            "QToolButton { border: none; background: transparent; color: #6a6a6a; font-size: 16px; padding: 0 4px; }"
+            "QToolButton { border: none; background: transparent; color: palette(placeholder-text);"
+            " font-size: 16px; padding: 0 4px; }"
             "QToolButton:hover { color: palette(window-text); }"
         )
         # Press happens before the menu would treat the click as opening the file.
@@ -171,22 +160,32 @@ def _inside_spin_box(watched: QObject) -> bool:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, recent: RecentProjects | None = None) -> None:
+    def __init__(self, recent: RecentProjects | None = None, preferences: Preferences | None = None) -> None:
         super().__init__()
         install_pointing_hand()
-        self._unit = "mm"
+        self._preferences = preferences if preferences is not None else load_preferences()
+        self._unit = self._preferences.unit
+        self._persist_unit = True
         self._token = 0
         self._guard = False
         self._sheets: list[_OpenSheet] = []
         self._active: _OpenSheet | None = None
         self._recent = recent if recent is not None else _recent_store()
         self._export_settings = ExportSettings()
+        self._stack_shortcuts: tuple[QShortcut, ...] = ()
         self.resize(1400, 860)
+        app = QApplication.instance()
+        if app is not None:
+            apply_theme(app, self._preferences.theme)
 
         idle = FilmDocument()
         self.explorer = FileExplorer(idle)
+        self.explorer.set_shortcut_lookup(lambda command: self._preferences.sequences(command))
         self.canvas = PaperCanvas(idle)
+        self.canvas.set_backdrop(QColor(self._preferences.backdrop))
+        self.canvas.set_display_unit(self._unit)
         self.inspector = Inspector(idle)
+        self.inspector.set_display_unit(self._unit)
 
         self._home = StartPage()
         self._home.new_requested.connect(self._new_sheet)
@@ -218,7 +217,7 @@ class MainWindow(QMainWindow):
         self._build_toolbar()
         self._compose_workspace()
         self.setCentralWidget(self._pages)
-        self._build_stack_shortcuts()
+        self._apply_command_shortcuts()
         # ShortcutOverride is offered to the focused widget, which inside a spin
         # box is its text field. That field does not claim Up or Down, so without
         # this the nudge shortcut would run instead of changing the number.
@@ -231,58 +230,70 @@ class MainWindow(QMainWindow):
         self.canvas.stack_menu_requested.connect(self.explorer.show_stack_menu)
         self._show_home()
 
-    def _build_stack_shortcuts(self) -> None:
-        # Window shortcuts lose to a text field, so a name box still copies its own text.
-        copy_keys = QShortcut(QKeySequence.StandardKey.Copy, self)
-        paste_keys = QShortcut(QKeySequence.StandardKey.Paste, self)
-        delete_keys = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
-        select_all_keys = QShortcut(QKeySequence.StandardKey.SelectAll, self)
-        clear_keys = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
-        undo_keys = QShortcut(QKeySequence.StandardKey.Undo, self)
-        # Redo is Ctrl+Y and Ctrl+Shift+Z. A second shortcut for the same chord never fires.
-        redo_keys = QShortcut(QKeySequence.StandardKey.Redo, self)
-        shortcuts = (copy_keys, paste_keys, delete_keys, select_all_keys, clear_keys, undo_keys, redo_keys)
-        for shortcut in shortcuts:
+    def _apply_command_shortcuts(self) -> None:
+        # Window shortcuts lose to a text field, so a name box still edits its own text.
+        for command_id, action in self._command_actions.items():
+            action.setShortcuts(self._preferences.sequences(command_id))
+        for shortcut in self._stack_shortcuts:
+            shortcut.setEnabled(False)
+            shortcut.deleteLater()
+        handlers = {
+            "undo": self._undo,
+            "redo": self._redo,
+            "select-all": lambda: self.document.select_all_stacks(),
+            "copy": lambda: self.document.copy_selected_stack(),
+            "paste": lambda: self.document.paste_stack(),
+            "delete": lambda: self.document.remove_selected_stack(),
+            "clear-selection": lambda: self.document.select(None, None),
+        }
+        built: list[QShortcut] = []
+        for command_id, handler in handlers.items():
+            sequences = self._preferences.sequences(command_id)
+            if not sequences:
+                continue
+            # One object owns both chords. A second shortcut on the same chord never fires.
+            shortcut = QShortcut(self)
+            shortcut.setKeys(sequences)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-        copy_keys.activated.connect(lambda: self.document.copy_selected_stack())
-        paste_keys.activated.connect(lambda: self.document.paste_stack())
-        delete_keys.activated.connect(lambda: self.document.remove_selected_stack())
-        select_all_keys.activated.connect(lambda: self.document.select_all_stacks())
-        clear_keys.activated.connect(lambda: self.document.select(None, None))
-        undo_keys.activated.connect(self._undo)
-        redo_keys.activated.connect(self._redo)
-        nudge_keys = [
-            shortcut
-            for name, dx, dy in _NUDGE_ARROWS
-            for shortcut in (
-                self._nudge_shortcut(name, dx * _NUDGE_STEP_MM, dy * _NUDGE_STEP_MM),
-                self._nudge_shortcut(f"Shift+{name}", dx * _NUDGE_FINE_STEP_MM, dy * _NUDGE_FINE_STEP_MM),
-            )
-        ]
-        self._stack_shortcuts = (*shortcuts, *nudge_keys)
+            shortcut.activated.connect(handler)
+            built.append(shortcut)
+        coarse = self._preferences.nudge_coarse_mm
+        fine = self._preferences.nudge_fine_mm
+        for command in COMMANDS:
+            if command.nudge is None:
+                continue
+            step_x, step_y = command.nudge
+            for text in self._preferences.shortcuts.get(command.id, ("", "")):
+                shifted = with_shift(text)
+                if not shifted:
+                    continue
+                built.append(self._nudge_shortcut(text, step_x * coarse, step_y * coarse))
+                built.append(self._nudge_shortcut(shifted, step_x * fine, step_y * fine))
+        self._stack_shortcuts = tuple(built)
 
     def _nudge_shortcut(self, sequence: str, dx_mm: float, dy_mm: float) -> QShortcut:
-        shortcut = QShortcut(QKeySequence(sequence), self)
+        shortcut = QShortcut(QKeySequence(sequence, QKeySequence.SequenceFormat.PortableText), self)
         shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         shortcut.setAutoRepeat(True)
         shortcut.activated.connect(lambda dx_mm=dx_mm, dy_mm=dy_mm: self.document.nudge_selected_stacks(dx_mm, dy_mm))
         return shortcut
 
     def _cycle_from_key(self, watched: QObject, event: QEvent) -> bool:
+        # Tab is a focus key, so a window shortcut for the sheet chords never sees it.
         if event.type() != QEvent.Type.KeyPress or not isinstance(event, QKeyEvent):
             return False
         if QApplication.activeModalWidget() is not None:
             return False
-        key = event.key()
-        if key not in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
-            return False
-        if not (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
-            return False
         if not _inside_window(watched, self):
             return False
-        backward = key == Qt.Key.Key_Backtab or bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        self._cycle_sheet(-1 if backward else 1)
-        return True
+        chord = portable_chord(event)
+        if chord in self._preferences.chords("next-sheet"):
+            self._cycle_sheet(1)
+            return True
+        if chord in self._preferences.chords("previous-sheet"):
+            self._cycle_sheet(-1)
+            return True
+        return False
 
     def _cycle_sheet(self, delta: int) -> None:
         count = self.tabs.count()
@@ -294,9 +305,8 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex((current + delta) % count)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        # Ctrl+Tab is a focus key, and Shift+Tab arrives as Backtab, so a
-        # window shortcut for that chord never sees it. Catch it here, including
-        # while a name or number box is focused.
+        # Sheet chords that use Tab never reach a window shortcut. Catch them here,
+        # including while a name or number box is focused.
         if self._cycle_from_key(watched, event):
             return True
         if (
@@ -330,16 +340,12 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("File")
         new_action = QAction("New", self)
-        new_action.setShortcut(QKeySequence.StandardKey.New)
         new_action.triggered.connect(self._new_sheet)
         open_action = QAction("Open", self)
-        open_action.setShortcut(QKeySequence.StandardKey.Open)
         open_action.triggered.connect(self._open_project)
         save_action = QAction("Save", self)
-        save_action.setShortcut(QKeySequence.StandardKey.Save)
         save_action.triggered.connect(self._save)
         save_as_action = QAction("Save As", self)
-        save_as_action.setShortcut(QKeySequence.StandardKey.SaveAs)
         save_as_action.triggered.connect(self._save_as)
         file_menu.addAction(new_action)
         file_menu.addAction(open_action)
@@ -350,16 +356,12 @@ class MainWindow(QMainWindow):
         file_menu.addAction(save_as_action)
         file_menu.addSeparator()
         export_action = QAction("Export", self)
-        export_action.setShortcut(QKeySequence("Ctrl+E"))
         export_action.triggered.connect(self._export)
         file_menu.addAction(export_action)
         print_action = QAction("Print", self)
-        print_action.setShortcut(QKeySequence.StandardKey.Print)
         print_action.triggered.connect(self._print)
         file_menu.addAction(print_action)
         close_action = QAction("Close", self)
-        # Standard Close is Ctrl+F4 on Windows, so Ctrl+W has to be added beside it.
-        close_action.setShortcuts(_close_shortcuts())
         close_action.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
         file_menu.addSeparator()
         file_menu.addAction(close_action)
@@ -367,6 +369,18 @@ class MainWindow(QMainWindow):
         self._save_as_action = save_as_action
         self._close_action = close_action
         self._export_actions = (export_action, print_action)
+        self._command_actions = {
+            "new": new_action,
+            "open": open_action,
+            "save": save_action,
+            "save-as": save_as_action,
+            "export": export_action,
+            "print": print_action,
+            "close": close_action,
+        }
+        settings_action = QAction("Settings", self)
+        settings_action.triggered.connect(self._open_settings)
+        self.menuBar().addAction(settings_action)
 
     def _compose_workspace(self) -> None:
         """Open sheets, then the file list and paper. The inspector spans all of that."""
@@ -409,6 +423,7 @@ class MainWindow(QMainWindow):
 
         self.unit_combo = QComboBox()
         self.unit_combo.addItems(["mm", "in"])
+        self.unit_combo.setCurrentText(self._unit)
         self.unit_combo.currentTextChanged.connect(self._on_unit_changed)
         bar.addWidget(self.unit_combo)
 
@@ -432,7 +447,7 @@ class MainWindow(QMainWindow):
 
         bar.addSeparator()
         scale = QLabel("  Scale locked 1:1 mm")
-        scale.setStyleSheet("color: #333; font-weight: 600;")
+        scale.setStyleSheet("color: palette(window-text); font-weight: 600;")
         bar.addWidget(scale)
         self._paper_bar = bar
 
@@ -472,10 +487,45 @@ class MainWindow(QMainWindow):
         return length_from_display(spin.value(), self._unit)
 
     def _on_unit_changed(self, unit: str) -> None:
+        self._show_unit(unit)
+        if self._persist_unit:
+            self._preferences.unit = unit
+            self._preferences.save()
+
+    def _show_unit(self, unit: str) -> None:
         self._unit = unit
         self.canvas.set_display_unit(unit)
-        self._sync_paper_controls()
         self.inspector.set_display_unit(unit)
+        if self._active is not None:
+            self._sync_paper_controls()
+
+    def _preview_settings(self, theme: str, backdrop: str, unit: str) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            apply_theme(app, theme)
+        self.canvas.set_backdrop(QColor(backdrop))
+        self.unit_combo.blockSignals(True)
+        self.unit_combo.setCurrentText(unit)
+        self.unit_combo.blockSignals(False)
+        self._show_unit(unit)
+
+    def _open_settings(self) -> None:
+        before = self._preferences.snapshot()
+        # The toolbar box saves on its own. While this dialog is up, Cancel must be able to put it back.
+        self._persist_unit = False
+        dialog = SettingsDialog(before, self._preview_settings, self)
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._persist_unit = True
+        if not accepted:
+            self._preview_settings(before.theme, before.backdrop, before.unit)
+            return
+        self._preferences = dialog.draft.snapshot()
+        self._preferences.save()
+        self._preview_settings(self._preferences.theme, self._preferences.backdrop, self._preferences.unit)
+        self._apply_command_shortcuts()
+        self._sync_sheet_actions(self._active is not None)
 
     def _on_preset_changed(self, name: str) -> None:
         self.document.remember()

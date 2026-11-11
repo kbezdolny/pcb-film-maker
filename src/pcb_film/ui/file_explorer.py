@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
@@ -10,6 +12,7 @@ from PySide6.QtGui import (
     QDropEvent,
     QFontMetrics,
     QKeyEvent,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPen,
@@ -255,6 +258,7 @@ class FileExplorer(QWidget):
         self.document = document
         self._refreshing = False
         self._collapsed: set[str] = set()
+        self._shortcut_for: Callable[[str], list[QKeySequence]] | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -290,6 +294,10 @@ class FileExplorer(QWidget):
         self.document.structure_changed.connect(self.refresh)
         self.document.selection_changed.connect(self._sync_selection)
         self.refresh()
+
+    def set_shortcut_lookup(self, lookup: Callable[[str], list[QKeySequence]]) -> None:
+        """Stack Copy, Paste, and Remove show the same chords as the keys."""
+        self._shortcut_for = lookup
 
     def collapsed_ids(self) -> set[str]:
         return set(self._collapsed)
@@ -431,6 +439,9 @@ class FileExplorer(QWidget):
         count = len(self.document.selected_stacks())
         remove = menu.addAction("Remove stacks" if count > 1 else "Remove stack")
         remove.triggered.connect(self.document.remove_selected_stack)
+        lookup = self._shortcut_for
+        if lookup is not None:
+            remove.setShortcuts(lookup("delete"))
         menu.addSeparator()
         self._clipboard_actions(
             menu,
@@ -438,6 +449,8 @@ class FileExplorer(QWidget):
             paste=self.document.paste_stack,
             duplicate=self.document.duplicate_selected_stack,
             can_paste=self.document.has_stack_clipboard(),
+            copy_keys=None if lookup is None else lookup("copy"),
+            paste_keys=None if lookup is None else lookup("paste"),
         )
 
     def _file_menu(self, menu: QMenu) -> None:
@@ -498,10 +511,24 @@ class FileExplorer(QWidget):
         layer.visible = checked
         self.document.notify_structure()
 
-    def _clipboard_actions(self, menu: QMenu, *, copy, paste, duplicate, can_paste: bool) -> None:  # noqa: ANN001
+    def _clipboard_actions(  # noqa: ANN001
+        self,
+        menu: QMenu,
+        *,
+        copy,
+        paste,
+        duplicate,
+        can_paste: bool,
+        copy_keys: list[QKeySequence] | None = None,
+        paste_keys: list[QKeySequence] | None = None,
+    ) -> None:
         copy_action = menu.addAction("Copy")
+        if copy_keys is not None:
+            copy_action.setShortcuts(copy_keys)
         copy_action.triggered.connect(copy)
         paste_action = menu.addAction("Paste")
+        if paste_keys is not None:
+            paste_action.setShortcuts(paste_keys)
         paste_action.setEnabled(can_paste)
         paste_action.triggered.connect(paste)
         duplicate_action = menu.addAction("Copy and paste")
