@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QTimer, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragMoveEvent, QDropEvent, QImage, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from pcb_film.document import FilmDocument
 from pcb_film.render import paint_document
@@ -103,6 +103,41 @@ def test_long_path_does_not_widen_the_window(qapp, fixture_dir: Path, tmp_path: 
     row = next(listing.item(index) for index in range(listing.count()) if listing.item(index).data(ROLE_LAYER))
     assert row.toolTip() == source.name
     assert listing.horizontalScrollBar().maximum() == 0
+    window.close()
+
+
+def test_file_rows_pad_the_name_inside_the_row(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window.resize(1100, 800)
+    window.show()
+    qapp.processEvents()
+    window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    qapp.processEvents()
+    listing = window.explorer.list
+    first = listing.visualItemRect(listing.item(0))
+    second = listing.visualItemRect(listing.item(1))
+    # QRect.bottom is the last pixel, so adjacent rows differ by one.
+    assert second.top() - first.bottom() <= 1
+    option = QStyleOptionViewItem()
+    listing.initViewItemOption(option)
+    option.rect = first
+    text = listing.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, listing)
+    assert text.left() >= first.left() + 10
+    assert text.top() >= first.top() + 6
+    assert text.bottom() <= first.bottom() - 6
+    # Selecting the imported file marks that row, not the stack above it.
+    assert listing.item(0).background().style() == Qt.BrushStyle.NoBrush
+    tint = listing.item(1).background().color()
+    assert (tint.red(), tint.green(), tint.blue(), tint.alpha()) == (30, 120, 220, 26)
+    # The wash stays inside the row. The corners keep the list colour.
+    image = listing.viewport().grab().toImage()
+    outside = image.pixelColor(second.left() + 1, second.top() + 1)
+    inside = image.pixelColor(second.left() + 10, second.top() + 6)
+    # A long name lays the row out past the viewport, so the right inset can sit off screen.
+    below = image.pixelColor(second.left() + 10, second.bottom() - 1)
+    assert inside.blue() > outside.blue() + 8
+    assert abs(below.blue() - outside.blue()) <= 8
     window.close()
 
 

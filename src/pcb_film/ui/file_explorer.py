@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QStyle,
+    QStyledItemDelegate,
     QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
@@ -47,6 +48,13 @@ def shorten_file_name(name: str) -> str:
 
 # Same blue as the paper outline, at 10% opacity, so the list only hints at the selection.
 _GROUP_BACKGROUND = QBrush(QColor(30, 120, 220, 26))
+_SELECTION_LINE = QColor(30, 120, 220, 170)
+# The name sits inside the wash, and the wash sits inside the row. A full-row wash
+# hides this, because the row and the list are the same colour until a stack is selected.
+_ROW_PAD_X = 12
+_ROW_PAD_Y = 8
+_SELECTION_INSET_X = 6
+_SELECTION_INSET_Y = 4
 # The window shortcut moves the selected stacks. The list would otherwise keep these
 # keys for changing the current row, and that shortcut would never run.
 _NUDGE_KEYS = frozenset(
@@ -249,6 +257,40 @@ class LayerList(QListWidget):
         return None, None
 
 
+class _InsetSelectionDelegate(QStyledItemDelegate):
+    """Draw the stack wash inside the row so a selected file keeps its padding."""
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:  # noqa: ANN001
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        brush = QBrush(opt.backgroundBrush)
+        opt.backgroundBrush = QBrush()
+        # The style's own selection bar and focus rectangle fill the whole row.
+        opt.state &= ~QStyle.StateFlag.State_Selected
+        opt.state &= ~QStyle.StateFlag.State_HasFocus
+        if brush.style() != Qt.BrushStyle.NoBrush:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            pen = QPen(_SELECTION_LINE)
+            pen.setWidthF(1.0)
+            painter.setPen(pen)
+            painter.setBrush(brush)
+            painter.drawRoundedRect(
+                opt.rect.adjusted(
+                    _SELECTION_INSET_X,
+                    _SELECTION_INSET_Y,
+                    -_SELECTION_INSET_X,
+                    -_SELECTION_INSET_Y,
+                ),
+                4,
+                4,
+            )
+            painter.restore()
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
+
+
 class FileExplorer(QWidget):
     add_files_requested = Signal()
     new_stack_requested = Signal()
@@ -274,12 +316,11 @@ class FileExplorer(QWidget):
         # A long name keeps its start and its end. The full name is the tooltip.
         self.list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        # The current row uses the same 10% wash. The style's own highlight is a solid bar.
+        self.list.setItemDelegate(_InsetSelectionDelegate(self.list))
+        # Padding insets the name. The delegate paints the wash further out, still inside the row.
         self.list.setStyleSheet(
-            "QListWidget::item:selected, QListWidget::item:selected:!active {"
-            " background-color: rgba(30, 120, 220, 26);"
-            " color: palette(text);"
-            "}"
+            "QListWidget { background: palette(window); color: palette(window-text); }"
+            f"QListWidget::item {{ padding: {_ROW_PAD_Y}px {_ROW_PAD_X}px; }}"
         )
         # The scroll area takes the viewport's right-click, so the menu policy
         # has to sit on the list itself or the click never opens a menu.
@@ -541,24 +582,38 @@ class FileExplorer(QWidget):
         target_layer = self.document.selected_layer_id
         chosen: QListWidgetItem | None = None
         header: QListWidgetItem | None = None
+        seen_header: set[str] = set()
         for row in range(self.list.count()):
             item = self.list.item(row)
             stack_id = item.data(ROLE_STACK)
+            layer_id = item.data(ROLE_LAYER)
+            # The empty-stack placeholder has no layer either. Only the first such row is the header.
+            is_header = bool(stack_id) and layer_id is None and stack_id not in seen_header
+            if is_header:
+                seen_header.add(stack_id)
+            if stack_id == target_stack and is_header:
+                header = item
+            if stack_id == target_stack and target_layer and layer_id == target_layer:
+                chosen = item
+            elif stack_id == target_stack and not target_layer and is_header and chosen is None:
+                chosen = item
+            # One file lights that row only. Another stack in the group lights its header,
+            # not every file under it.
+            show = False
             if stack_id in chosen_ids:
+                if stack_id == target_stack and target_layer:
+                    show = layer_id == target_layer
+                elif is_header:
+                    show = True
+            if show:
                 item.setBackground(_GROUP_BACKGROUND)
             else:
                 item.setData(Qt.ItemDataRole.BackgroundRole, None)
-            if stack_id != target_stack:
-                continue
-            if item.data(ROLE_LAYER) is None and header is None:
-                header = item
-            if target_layer and item.data(ROLE_LAYER) == target_layer:
-                chosen = item
-            elif target_layer is None and item.data(ROLE_LAYER) is None and chosen is None:
-                chosen = item
         # A folded stack has no file row, so the header stands in for the selection.
         if chosen is None:
             chosen = header
+            if header is not None and target_stack in chosen_ids:
+                header.setBackground(_GROUP_BACKGROUND)
         if chosen is not None:
             self.list.setCurrentItem(chosen)
         elif not chosen_ids:
