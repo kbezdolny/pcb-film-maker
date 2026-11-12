@@ -124,7 +124,11 @@ class StartPage(QWidget):
 
         title = QLabel("Welcome to PCB Film Maker")
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        title.setStyleSheet("font-size: 22px; font-weight: 600;")
+        # A stylesheet here paints the words black and ignores the theme.
+        heading = title.font()
+        heading.setBold(True)
+        heading.setPixelSize(22)
+        title.setFont(heading)
         column.addWidget(title)
 
         buttons = QHBoxLayout()

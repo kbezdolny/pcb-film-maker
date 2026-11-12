@@ -305,7 +305,10 @@ class FileExplorer(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         title = QLabel("Uploaded files")
-        title.setStyleSheet("font-weight: 600;")
+        # A stylesheet here paints the words black and ignores the theme.
+        heading = title.font()
+        heading.setBold(True)
+        title.setFont(heading)
         layout.addWidget(title)
 
         self.new_stack_button = QPushButton("New stack")

@@ -9,8 +9,9 @@ import pytest
 from PySide6.QtCore import QSettings, QTimer, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QComboBox, QPushButton
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
 
+from pcb_film.recent import RecentEntry
 from pcb_film.ui.file_explorer import ROLE_LAYER
 from pcb_film.ui.settings_dialog import SettingsDialog
 
@@ -59,6 +60,50 @@ def test_theme_choices_are_colour_squares(qapp) -> None:
     assert checked == ["dark"]
     dialog.close()
     del qapp
+
+
+def _text_pixel(label: QLabel):
+    """The glyph colour, which is the pixel furthest from the window fill."""
+    image = label.grab().toImage()
+    background = label.palette().color(QPalette.ColorRole.Window)
+    best = None
+    best_gap = -1
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            gap = abs(color.value() - background.value())
+            if gap > best_gap:
+                best = color
+                best_gap = gap
+    assert best is not None and best_gap > 40
+    return best
+
+
+def test_switching_theme_recolors_the_file_list_and_recent_names(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window.resize(1100, 800)
+    window.show()
+    qapp.processEvents()
+    window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    window._home.set_entries([RecentEntry(path=fixture_dir / "board-F_Cu.gbr", used_at="2026-01-01T00:00:00")])
+    qapp.processEvents()
+    try:
+        heading = next(
+            label for label in window.explorer.findChildren(QLabel) if label.text() == "Uploaded files"
+        )
+        assert _text_pixel(heading).value() > 200
+        apply_theme(qapp, "light")
+        qapp.processEvents()
+        listing = window.explorer.list
+        assert listing.palette().color(QPalette.ColorRole.Window).name() == "#e7e7e7"
+        assert listing.viewport().grab().toImage().pixelColor(2, 2).name() == "#e7e7e7"
+        name = window._home._list.itemWidget(window._home._list.item(0))._name
+        assert name.palette().color(QPalette.ColorRole.WindowText).name() == "#1c1c1c"
+        assert _text_pixel(heading).value() < 80
+    finally:
+        window.close()
+        apply_theme(qapp, "dark")
 
 
 def test_factory_chords_reject_duplicates_and_shift_on_a_nudge(qapp) -> None:
