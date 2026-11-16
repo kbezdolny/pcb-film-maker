@@ -361,8 +361,13 @@ def _shift_value(color: QColor, delta: int) -> QColor:
     return QColor.fromHsv(0, 0, value)
 
 
+# Fields and rulers sit just behind the panels. A small step keeps the native
+# frame visible; a deep one swallows the border.
+_RECESS = 8
+
+
 def theme_palette(theme_id: str) -> QPalette:
-    """Window is the theme colour. Inputs sit a step away so they stay visible."""
+    """Window is the theme colour. Recessed surfaces are a step darker."""
     theme = _THEME_IDS.get(theme_id, _THEME_IDS[FACTORY_THEME])
     window = QColor(theme.background)
     dark = window.value() < 140
@@ -370,8 +375,8 @@ def theme_palette(theme_id: str) -> QPalette:
     muted = QColor("#a8a8a8") if dark else QColor("#4e4e4e")
     direction = 1 if dark else -1
     button = _shift_value(window, 12 * direction)
-    base = _shift_value(window, 24 * direction)
-    alternate = _shift_value(window, 16 * direction)
+    base = _shift_value(window, -_RECESS)
+    alternate = _shift_value(window, -4)
     shadow = _shift_value(window, -48)
     palette = QPalette()
     roles = {

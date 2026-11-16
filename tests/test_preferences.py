@@ -106,6 +106,32 @@ def test_switching_theme_recolors_the_file_list_and_recent_names(qapp, fixture_d
         apply_theme(qapp, "dark")
 
 
+def test_recessed_surfaces_are_darker_than_the_theme(qapp) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window._new_sheet()
+    window.resize(900, 600)
+    window.show()
+    qapp.processEvents()
+    try:
+        for theme_id in ("dark", "medium-dark", "medium-light", "light"):
+            apply_theme(qapp, theme_id)
+            qapp.processEvents()
+            palette = qapp.palette()
+            surface = palette.color(QPalette.ColorRole.Window)
+            recess = palette.color(QPalette.ColorRole.Base)
+            assert surface.value() - recess.value() == 8
+            assert window.canvas._ruler_fill().name() == recess.name()
+            # Native frames and arrows. A combo stylesheet replaced the arrow with a block.
+            assert window.unit_combo.styleSheet() == ""
+            assert window.tabs.styleSheet() == ""
+            spin = window.width_spin.grab().toImage()
+            assert spin.pixelColor(2, 2).value() != spin.pixelColor(spin.width() // 2, 4).value()
+    finally:
+        window.close()
+        apply_theme(qapp, "dark")
+
+
 def test_factory_chords_reject_duplicates_and_shift_on_a_nudge(qapp) -> None:
     del qapp
     shortcuts = factory_shortcuts()

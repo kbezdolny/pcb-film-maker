@@ -723,7 +723,8 @@ class PaperCanvas(QWidget):
         return minor_step(pixels_per_mm, inches=False)
 
     def _ruler_fill(self) -> QColor:
-        return self.palette().color(QPalette.ColorRole.Window)
+        # The ruler is the strip behind the sheet, a step darker than the panels.
+        return self.palette().color(QPalette.ColorRole.Base)
 
     def _ruler_ink(self) -> QColor:
         return self.palette().color(QPalette.ColorRole.WindowText)
