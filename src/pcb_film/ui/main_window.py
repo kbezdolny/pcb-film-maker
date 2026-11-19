@@ -441,6 +441,11 @@ class MainWindow(QMainWindow):
         bar.addWidget(QLabel(" H "))
         bar.addWidget(self.height_spin)
 
+        # The height field and the orientation checkbox otherwise sit one pixel apart.
+        gap = QWidget()
+        gap.setFixedWidth(10)
+        bar.addWidget(gap)
+
         self.landscape_check = QCheckBox("Landscape")
         self.landscape_check.toggled.connect(self._on_landscape)
         bar.addWidget(self.landscape_check)
