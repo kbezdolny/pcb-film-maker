@@ -144,9 +144,8 @@ class StartPage(QWidget):
         # A stylesheet here paints the words black and ignores the theme.
         heading = title.font()
         heading.setBold(True)
-        heading.setPixelSize(22)
+        heading.setPixelSize(26)
         title.setFont(heading)
-        column.addWidget(title)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -183,7 +182,13 @@ class StartPage(QWidget):
         self._list.itemClicked.connect(self._activate)
         self._list.itemActivated.connect(self._activate)
         column.addWidget(self._list)
-        band.addWidget(self._panel)
+        # The title sits above the narrow column, so a larger heading is not cut off by it.
+        stack = QVBoxLayout()
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(16)
+        stack.addWidget(title)
+        stack.addWidget(self._panel, 0, Qt.AlignmentFlag.AlignHCenter)
+        band.addLayout(stack)
         band.addStretch(1)
         root.addLayout(band)
         root.addStretch(1)
