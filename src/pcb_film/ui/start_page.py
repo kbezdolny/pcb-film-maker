@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QDateTime, QSize, QTimeZone, Qt, Signal
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QFontMetrics, QKeyEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -54,6 +54,15 @@ class _ElidingLabel(QLabel):
         super().resizeEvent(event)
 
 
+def _glyph_drop(button: QToolButton) -> int:
+    """How far the drawn mark sits below the middle of its font box, in pixels."""
+    metrics = QFontMetrics(button.font())
+    glyph = metrics.tightBoundingRect(button.text())
+    font_middle = (-metrics.ascent() + metrics.descent()) / 2
+    glyph_middle = glyph.y() + glyph.height() / 2
+    return max(0, round(glyph_middle - font_middle))
+
+
 class _RecentRow(QWidget):
     """The name and folder stack on the left. The time and the cross sit in the middle of that pair."""
 
@@ -96,7 +105,15 @@ class _RecentRow(QWidget):
             "QToolButton:hover { color: palette(window-text); }"
         )
         self._remove.clicked.connect(self.remove_requested.emit)
-        outer.addWidget(self._remove, 0, Qt.AlignmentFlag.AlignVCenter)
+        # The cross sits low in the font box. The seat lifts that mark up to the date.
+        self._remove.ensurePolished()
+        lift = _glyph_drop(self._remove)
+        seat = QWidget()
+        seat_layout = QVBoxLayout(seat)
+        seat_layout.setContentsMargins(0, 0, 0, lift * 2)
+        seat_layout.setSpacing(0)
+        seat_layout.addWidget(self._remove)
+        outer.addWidget(seat, 0, Qt.AlignmentFlag.AlignVCenter)
         # The words pass the click to this row, and the list opens the project.
         # The cross keeps its own click.
         for label in (self._name, self._when, self._path):
