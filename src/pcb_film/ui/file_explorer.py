@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QPoint, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QDragEnterEvent,
+    QPalette,
     QDragLeaveEvent,
     QDragMoveEvent,
     QDropEvent,
@@ -38,6 +39,17 @@ from pcb_film.stack import BoardStack
 
 ROLE_STACK = Qt.ItemDataRole.UserRole
 ROLE_LAYER = Qt.ItemDataRole.UserRole + 1
+# True on a folded stack header, False on an open one. File rows leave it unset.
+ROLE_FOLDED = Qt.ItemDataRole.UserRole + 2
+# False when the row is hidden and shows an eye. Unset on the empty-stack placeholder.
+ROLE_SHOWN = Qt.ItemDataRole.UserRole + 3
+# The quiet text after a file name: its role, and "inverted" when that file is flipped.
+ROLE_SUFFIX = Qt.ItemDataRole.UserRole + 4
+# The chevron column is shared by the stack name and the files under it, so the names line up.
+_CHEVRON = 14
+# Space between the arrow and the name. The fold hit still covers everything left of the name.
+_CHEVRON_GAP = 6
+_EYE = 16
 # A long file name keeps its start and its end inside this width.
 FILE_NAME_PX = 160
 
@@ -67,6 +79,66 @@ _NUDGE_KEYS = frozenset(
 )
 
 
+def _item_text_rect(view: QListWidget, item_rect: QRect) -> QRect:
+    option = QStyleOptionViewItem()
+    view.initViewItemOption(option)
+    option.rect = item_rect
+    text = view.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, view)
+    # A long name lays the row out past the viewport. The eye has to stay on screen.
+    visible = view.viewport().rect().adjusted(0, 0, -_ROW_PAD_X, 0)
+    return text.intersected(visible)
+
+
+def _name_left(text_rect: QRect) -> int:
+    return text_rect.left() + _CHEVRON + _CHEVRON_GAP
+
+
+def _eye_rect(text_rect: QRect) -> QRect:
+    return QRect(text_rect.right() - _EYE + 1, text_rect.top(), _EYE, text_rect.height())
+
+
+def _draw_chevron(painter: QPainter, rect: QRect, folded: bool, color: QColor) -> None:
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(color)
+    pen.setWidthF(1.4)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    center_x = rect.center().x()
+    center_y = rect.center().y()
+    if folded:
+        points = (
+            QPointF(center_x - 2, center_y - 4),
+            QPointF(center_x + 3, center_y),
+            QPointF(center_x - 2, center_y + 4),
+        )
+    else:
+        points = (
+            QPointF(center_x - 4, center_y - 2),
+            QPointF(center_x, center_y + 3),
+            QPointF(center_x + 4, center_y - 2),
+        )
+    painter.drawPolyline(points)
+    painter.restore()
+
+
+def _draw_eye(painter: QPainter, rect: QRect, color: QColor) -> None:
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(color)
+    pen.setWidthF(1.2)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    center_x = float(rect.center().x())
+    center_y = float(rect.center().y())
+    painter.drawEllipse(QPointF(center_x, center_y), 6.0, 3.5)
+    painter.setBrush(color)
+    painter.drawEllipse(QPointF(center_x, center_y), 1.6, 1.6)
+    painter.restore()
+
+
 def _yields_arrow_to_nudge(event: QKeyEvent) -> bool:
     """An arrow, or Shift+arrow. Ctrl and Alt stay with the list."""
     if event.key() not in _NUDGE_KEYS:
@@ -83,6 +155,7 @@ class LayerList(QListWidget):
     layer_moved = Signal(str, int)
     multi_clicked = Signal(QListWidgetItem, int)
     fold_clicked = Signal(str)
+    eye_clicked = Signal(QListWidgetItem)
     _LINE = QColor(30, 120, 220)
 
     def __init__(self) -> None:
@@ -123,7 +196,7 @@ class LayerList(QListWidget):
         if self._modified_press(event):
             event.accept()
             return
-        if self._fold_press(event):
+        if self._eye_press(event) or self._fold_press(event):
             event.accept()
             return
         super().mousePressEvent(event)
@@ -148,24 +221,42 @@ class LayerList(QListWidget):
         self.multi_clicked.emit(item, int(modifiers.value))
         return True
 
-    def _fold_press(self, event: QMouseEvent) -> bool:
-        """The arrow at the start of a stack row hides or shows that stack's files."""
+    def _row_at(self, event: QMouseEvent) -> tuple[QListWidgetItem, QPoint] | None:
         if event.button() != Qt.MouseButton.LeftButton:
-            return False
+            return None
         modifiers = event.modifiers()
         if modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
-            return False
+            return None
         pos = event.position().toPoint()
         item = self.itemAt(pos)
-        if item is None or item.data(ROLE_LAYER) or not item.data(ROLE_STACK):
+        if item is None:
+            return None
+        return item, pos
+
+    def _eye_press(self, event: QMouseEvent) -> bool:
+        """The eye at the end of a hidden row shows that stack or file again."""
+        found = self._row_at(event)
+        if found is None:
             return False
-        rect = self.visualItemRect(item)
-        option = QStyleOptionViewItem()
-        self.initViewItemOption(option)
-        option.rect = rect
-        text_rect = self.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, self)
-        arrow = self.fontMetrics().horizontalAdvance("▸") + 6
-        if pos.x() > text_rect.left() + arrow:
+        item, pos = found
+        if item.data(ROLE_SHOWN) is not False:
+            return False
+        text_rect = _item_text_rect(self, self.visualItemRect(item))
+        if not _eye_rect(text_rect).contains(pos):
+            return False
+        self.eye_clicked.emit(item)
+        return True
+
+    def _fold_press(self, event: QMouseEvent) -> bool:
+        """The chevron before a stack name hides or shows that stack's files."""
+        found = self._row_at(event)
+        if found is None:
+            return False
+        item, pos = found
+        if item.data(ROLE_FOLDED) is None:
+            return False
+        text_rect = _item_text_rect(self, self.visualItemRect(item))
+        if pos.x() >= _name_left(text_rect):
             return False
         self.fold_clicked.emit(item.data(ROLE_STACK))
         return True
@@ -288,7 +379,51 @@ class _InsetSelectionDelegate(QStyledItemDelegate):
             painter.restore()
         widget = opt.widget
         style = widget.style() if widget is not None else QApplication.style()
+        # The style would draw the raw name on the row's edge. The chevron, suffix, and eye
+        # are drawn below, and the name starts after the chevron column.
+        opt.text = ""
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
+        if widget is None:
+            return
+        text_rect = _item_text_rect(widget, opt.rect)
+        folded = index.data(ROLE_FOLDED)
+        shown = index.data(ROLE_SHOWN)
+        suffix = index.data(ROLE_SUFFIX) or ""
+        name = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        palette = opt.palette
+        ink = palette.color(QPalette.ColorRole.WindowText)
+        muted = palette.color(QPalette.ColorRole.PlaceholderText)
+        if folded is not None:
+            _draw_chevron(
+                painter,
+                QRect(text_rect.left(), text_rect.top(), _CHEVRON, text_rect.height()),
+                bool(folded),
+                muted,
+            )
+        if shown is False:
+            _draw_eye(painter, _eye_rect(text_rect), muted)
+        metrics = QFontMetrics(opt.font)
+        tail = _EYE if shown is False else 0
+        suffix_width = metrics.horizontalAdvance(suffix) + 8 if suffix else 0
+        name_width = max(0, text_rect.right() - _name_left(text_rect) - tail - suffix_width)
+        shown_name = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, name_width)
+        name_rect = QRect(_name_left(text_rect), text_rect.top(), name_width, text_rect.height())
+        painter.setFont(opt.font)
+        painter.setPen(muted if shown is False else ink)
+        painter.drawText(name_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), shown_name)
+        if suffix and suffix_width:
+            suffix_rect = QRect(
+                name_rect.left() + metrics.horizontalAdvance(shown_name) + 8,
+                text_rect.top(),
+                metrics.horizontalAdvance(suffix) + 2,
+                text_rect.height(),
+            )
+            painter.setPen(muted)
+            painter.drawText(
+                suffix_rect,
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                suffix,
+            )
 
 
 class FileExplorer(QWidget):
@@ -333,6 +468,7 @@ class FileExplorer(QWidget):
         self.list.multi_clicked.connect(self._on_multi_clicked)
         self.list.layer_moved.connect(self._on_layer_moved)
         self.list.fold_clicked.connect(self._toggle_collapsed)
+        self.list.eye_clicked.connect(self._toggle_row_visible)
         layout.addWidget(self.list, 1)
 
         self.document.structure_changed.connect(self.refresh)
@@ -366,11 +502,11 @@ class FileExplorer(QWidget):
         self.list.clear()
         for stack in self.document.stacks:
             collapsed = stack.id in self._collapsed
-            mark = "●" if stack.visible else "○"
-            arrow = "▸" if collapsed else "▾"
-            header = QListWidgetItem(f"{arrow} {mark} {shorten_file_name(stack.name)}")
+            header = QListWidgetItem(shorten_file_name(stack.name))
             header.setData(ROLE_STACK, stack.id)
             header.setData(ROLE_LAYER, None)
+            header.setData(ROLE_FOLDED, collapsed)
+            header.setData(ROLE_SHOWN, stack.visible)
             header.setToolTip(stack.name)
             header.setFlags(header.flags() | Qt.ItemFlag.ItemIsSelectable)
             font = header.font()
@@ -380,7 +516,7 @@ class FileExplorer(QWidget):
             if collapsed:
                 continue
             if not stack.layers:
-                empty = QListWidgetItem("    (empty stack)")
+                empty = QListWidgetItem("(empty stack)")
                 empty.setData(ROLE_STACK, stack.id)
                 empty.setData(ROLE_LAYER, None)
                 empty.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -390,6 +526,22 @@ class FileExplorer(QWidget):
         self.list.verticalScrollBar().setValue(scroll)
         self._refreshing = False
         self._sync_selection()
+
+    def _toggle_row_visible(self, item: QListWidgetItem) -> None:
+        stack = self.document.stack_by_id(item.data(ROLE_STACK))
+        if stack is None:
+            return
+        layer_id = item.data(ROLE_LAYER)
+        if layer_id:
+            layer = stack.layer_by_id(layer_id)
+            if layer is None:
+                return
+            self.document.remember()
+            layer.visible = not layer.visible
+        else:
+            self.document.remember()
+            stack.visible = not stack.visible
+        self.document.notify_structure()
 
     def _toggle_collapsed(self, stack_id: str) -> None:
         if stack_id in self._collapsed:
@@ -406,13 +558,15 @@ class FileExplorer(QWidget):
         self.refresh()
 
     def _layer_item(self, stack: BoardStack, layer: FilmLayer) -> QListWidgetItem:
-        mark = "●" if layer.visible else "○"
-        invert = "  inverted" if layer.invert else ""
-        text = f"    {mark} {shorten_file_name(layer.name)}  [{layer.role.value}]{invert}"
-        item = QListWidgetItem(text)
+        suffix = layer.role.value
+        if layer.invert:
+            suffix = f"{suffix}  inverted"
+        item = QListWidgetItem(shorten_file_name(layer.name))
         item.setToolTip(layer.name)
         item.setData(ROLE_STACK, stack.id)
         item.setData(ROLE_LAYER, layer.id)
+        item.setData(ROLE_SHOWN, layer.visible)
+        item.setData(ROLE_SUFFIX, suffix)
         item.setFlags(
             item.flags()
             | Qt.ItemFlag.ItemIsDragEnabled
