@@ -5,11 +5,13 @@ import math
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QImage,
     QMouseEvent,
     QPainter,
     QPalette,
     QPen,
+    QPixmap,
     QPolygonF,
     QTransform,
     QWheelEvent,
@@ -31,6 +33,7 @@ from pcb_film.render import (
     stack_page_polygon,
     stack_page_transform,
 )
+from pcb_film.rotate import outside_corner, pointer_sweep, rotation_delta
 from pcb_film.rulers import RULER_PX, format_tick, is_major, minor_step
 from pcb_film.stack import BoardStack
 
@@ -46,6 +49,9 @@ ZOOM_MAX = 30.0
 _CLICK_SLOP_PX = 4
 # The magnet is a screen distance, so zooming in makes it tighter in millimetres.
 _SNAP_PX = 6.0
+# Just outside a selected corner. The interior of the board stays a move.
+_ROTATE_PX = 12.0
+_ROTATE_CURSOR: QCursor | None = None
 _GUIDE = QColor(224, 48, 160)
 _POINTER = QColor(196, 40, 40)
 # Ticks stay in proportion with the 18px bar. The face is the middle of the
@@ -55,6 +61,27 @@ _TICK_MAJOR = RULER_PX * 14.0 / 24.0
 _TICK_MINOR = RULER_PX * 7.0 / 24.0
 _LABEL_EDGE = 9.0
 _LABEL_GAP = 2.0
+
+
+def _rotate_cursor() -> QCursor:
+    """A curved arrow. Qt has no stock cursor for turning a board."""
+    global _ROTATE_CURSOR
+    if _ROTATE_CURSOR is not None:
+        return _ROTATE_CURSOR
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(QColor(20, 20, 20))
+    pen.setWidthF(1.8)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.drawArc(QRectF(6, 6, 20, 20), 30 * 16, 280 * 16)
+    painter.drawLine(QPointF(24.2, 11.2), QPointF(27.0, 16.5))
+    painter.drawLine(QPointF(27.0, 16.5), QPointF(21.2, 16.8))
+    painter.end()
+    _ROTATE_CURSOR = QCursor(pixmap, 16, 16)
+    return _ROTATE_CURSOR
 
 
 class _Raster:
@@ -119,6 +146,15 @@ class PaperCanvas(QWidget):
         self._drag_noted = False
         self._drag_origin = QPoint()
         self._drag_starts: dict[str, QPointF] = {}
+        self._rotate_armed = False
+        self._rotate_noted = False
+        self._rotate_stack_id: str | None = None
+        self._rotate_corner = 0
+        self._rotate_center = QPointF()
+        self._rotate_start_mm = QPointF()
+        self._rotate_last_mm = QPointF()
+        self._rotate_sweep = 0.0
+        self._rotate_starts: dict[str, float] = {}
         self._press_stack: BoardStack | None = None
         # A click on one of several selected stacks selects only that one,
         # unless the pointer actually moves, in which case the group moves.
@@ -233,6 +269,9 @@ class PaperCanvas(QWidget):
         self._drag_noted = False
         self._press_stack = None
         self._collapse_on_release = False
+        self._rotate_armed = False
+        self._rotate_noted = False
+        self._rotate_stack_id = None
         self._marquee = False
         self._panning = False
         self._guide_x = None
@@ -393,6 +432,7 @@ class PaperCanvas(QWidget):
         self._paint_marquee(painter)
         self._paint_guides(painter)
         painter.restore()
+        self._paint_rotation_arc(painter)
         self._paint_rulers(painter)
         painter.end()
         self._rebuild = False
@@ -419,6 +459,10 @@ class PaperCanvas(QWidget):
             return
         self._hover_cursor(event.position().toPoint())
         mm = self.mm_from_widget(event.position().toPoint())
+        corner = self._rotation_corner(mm)
+        if corner is not None:
+            self._arm_rotate(corner[0], corner[1], mm, event.position().toPoint())
+            return
         hit = self._hit_stack(mm)
         ctrl, shift = self._click_modifiers(event)
         if hit is None:
@@ -455,6 +499,9 @@ class PaperCanvas(QWidget):
             delta = event.position().toPoint() - self._pan_origin
             self._pan = self._pan_start + QPointF(delta)
             self.update()
+            return
+        if self._rotate_armed:
+            self._drag_rotation(event)
             return
         if self._marquee:
             self._marquee_current = self.mm_from_widget(event.position().toPoint())
@@ -503,6 +550,12 @@ class PaperCanvas(QWidget):
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return
+        if self._rotate_armed:
+            self._rotate_armed = False
+            self._rotate_noted = False
+            self._hover_cursor(event.position().toPoint())
+            self.update()
+            return
         if self._marquee:
             if self._marquee_moved:
                 self._apply_marquee(keep_anchor=self._marquee_additive)
@@ -528,14 +581,17 @@ class PaperCanvas(QWidget):
 
     def leaveEvent(self, event) -> None:  # noqa: ANN001, N802
         self._pointer = None
-        if not self._panning and self.cursor().shape() == Qt.CursorShape.PointingHandCursor:
+        if not self._panning and not self._rotate_armed:
             self.unsetCursor()
         self.update()
         super().leaveEvent(event)
 
     def _hover_cursor(self, pos: QPoint) -> None:
-        """A stack can be clicked. Panning keeps the closed hand it already set."""
-        if self._panning:
+        """A corner of a selected stack offers a turn. The board itself still moves."""
+        if self._panning or self._rotate_armed:
+            return
+        if self._rotation_corner(self.mm_from_widget(pos)) is not None:
+            self.setCursor(_rotate_cursor())
             return
         if self._hit_stack(self.mm_from_widget(pos)) is not None:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -548,6 +604,109 @@ class PaperCanvas(QWidget):
             bool(flags & Qt.KeyboardModifier.ControlModifier),
             bool(flags & Qt.KeyboardModifier.ShiftModifier),
         )
+
+    def _rotation_corner(self, mm: QPointF) -> tuple[BoardStack, int] | None:
+        """The selected corner under the pointer, when the pointer is outside every board."""
+        selected = self.document.selected_stacks()
+        if not selected:
+            return None
+        for stack in self.document.stacks:
+            if stack_page_polygon(stack).containsPoint(mm, Qt.FillRule.OddEvenFill):
+                return None
+        scale = self._life_pixels_per_mm() * self._zoom
+        if scale <= 0.0:
+            return None
+        slop = _ROTATE_PX / scale
+        best: tuple[BoardStack, int] | None = None
+        best_distance = slop
+        for stack in selected:
+            found = outside_corner(stack_page_polygon(stack), mm, slop)
+            if found is None:
+                continue
+            index, distance = found
+            if distance <= best_distance:
+                best = (stack, index)
+                best_distance = distance
+        return best
+
+    def _arm_rotate(self, stack: BoardStack, corner: int, mm: QPointF, pos: QPoint) -> None:
+        width, height = stack.size_mm()
+        self._rotate_armed = True
+        self._rotate_noted = False
+        self._rotate_stack_id = stack.id
+        self._rotate_corner = corner
+        self._rotate_center = QPointF(stack.x_mm + width / 2.0, stack.y_mm + height / 2.0)
+        self._rotate_start_mm = QPointF(mm)
+        self._rotate_last_mm = QPointF(mm)
+        self._rotate_sweep = 0.0
+        self._rotate_starts = {item.id: item.rotation_deg for item in self.document.selected_stacks()}
+        self._drag_origin = pos
+        self._drag_armed = False
+        self.setCursor(_rotate_cursor())
+        self.update()
+
+    def _drag_rotation(self, event: QMouseEvent) -> None:
+        delta_px = event.position().toPoint() - self._drag_origin
+        current = self.mm_from_widget(event.position().toPoint())
+        if not self._rotate_noted:
+            if delta_px.manhattanLength() < _CLICK_SLOP_PX:
+                self.update()
+                return
+            # One checkpoint for the gesture, the same as a move.
+            self.document.remember(coalesce_placement=True)
+            self._rotate_noted = True
+            self._rotate_last_mm = QPointF(self._rotate_start_mm)
+            self._rotate_sweep = 0.0
+        self._rotate_sweep += pointer_sweep(self._rotate_center, self._rotate_last_mm, current)
+        self._rotate_last_mm = current
+        grabbed = self._rotate_starts.get(self._rotate_stack_id or "", 0.0)
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        delta = rotation_delta(grabbed, self._rotate_sweep, snap=shift)
+        for stack in self.document.stacks:
+            start = self._rotate_starts.get(stack.id)
+            if start is None:
+                continue
+            stack.rotation_deg = start + delta
+        self.document.notify_changed()
+
+    def _arc_corner(self) -> QPointF | None:
+        if self._rotate_armed and self._rotate_stack_id is not None:
+            stack = self.document.stack_by_id(self._rotate_stack_id)
+            if stack is None:
+                return None
+            polygon = stack_page_polygon(stack)
+            if self._rotate_corner < 0 or self._rotate_corner >= polygon.size():
+                return None
+            return polygon.at(self._rotate_corner)
+        if self._pointer is None or self._panning or self._drag_armed or self._marquee:
+            return None
+        found = self._rotation_corner(self.mm_from_widget(self._pointer))
+        if found is None:
+            return None
+        stack, index = found
+        return stack_page_polygon(stack).at(index)
+
+    def _paint_rotation_arc(self, painter: QPainter) -> None:
+        corner = self._arc_corner()
+        if corner is None:
+            return
+        widget = self.view_transform().map(corner)
+        content = QRectF(RULER_PX, RULER_PX, max(0.0, self.width() - RULER_PX), max(0.0, self.height() - RULER_PX))
+        painter.save()
+        painter.setClipRect(content)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(STACK_HIGHLIGHT)
+        pen.setCosmetic(True)
+        pen.setWidthF(1.5)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        radius = 11.0
+        painter.drawArc(
+            QRectF(widget.x() - radius, widget.y() - radius, radius * 2.0, radius * 2.0),
+            30 * 16,
+            280 * 16,
+        )
+        painter.restore()
 
     def _arm_move(self, stack: BoardStack, pos: QPoint, *, collapse: bool) -> None:
         self._drag_armed = True
