@@ -355,16 +355,15 @@ class MainWindow(QMainWindow):
         file_menu.addAction(save_action)
         file_menu.addAction(save_as_action)
         file_menu.addSeparator()
-        export_action = QAction("Export", self)
-        export_action.triggered.connect(self._export)
-        file_menu.addAction(export_action)
-        print_action = QAction("Print", self)
-        print_action.triggered.connect(self._print)
-        file_menu.addAction(print_action)
         close_action = QAction("Close", self)
         close_action.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
-        file_menu.addSeparator()
         file_menu.addAction(close_action)
+        export_action = QAction("Export", self)
+        export_action.triggered.connect(self._export)
+        print_action = QAction("Print", self)
+        print_action.triggered.connect(self._print)
+        self.menuBar().addAction(export_action)
+        self.menuBar().addAction(print_action)
         self._save_action = save_action
         self._save_as_action = save_as_action
         self._close_action = close_action

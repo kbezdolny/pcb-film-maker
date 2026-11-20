@@ -126,6 +126,100 @@ def one_file_name(project: str, extension: str) -> str:
     return f"{project}{extension}"
 
 
+@dataclass(frozen=True)
+class ExportScene:
+    """The left pane of the export dialog: one file, fitted, plus preview-only warnings.
+
+    ``red`` is stacks that miss the sheet during a whole-paper export. They are drawn
+    in the pane and are not part of the file. ``fit`` includes them so a board that
+    sits off the paper stays on screen. A drawing page leaves ``red`` empty.
+    """
+
+    stacks: tuple[BoardStack, ...]
+    bounds: QRectF
+    include_paper: bool
+    checkerboard: bool
+    red: tuple[BoardStack, ...]
+    fit: QRectF
+    show_pager: bool
+    index: int
+    count: int
+    file_name: str
+
+
+def _clamp_index(index: int, count: int) -> int:
+    if count <= 0:
+        return 0
+    return max(0, min(index, count - 1))
+
+
+def _union_rect(base: QRectF, extra: QRectF) -> QRectF:
+    if extra.isEmpty():
+        return base
+    if base.isEmpty():
+        return extra
+    return base.united(extra)
+
+
+def export_scene(
+    document: FilmDocument,
+    plan: ExportPlan,
+    settings: ExportSettings,
+    project: str,
+    index: int,
+) -> ExportScene:
+    """The file the current choices would write, and the red outlines for a whole-paper miss.
+
+    One file per stack is always the drawing, one stack at a time. The pager appears
+    only when that split writes two or more files. DPI is not part of the picture.
+    """
+    written = plan.written
+    count = len(written)
+    if count == 0:
+        return ExportScene((), QRectF(), False, False, (), QRectF(), False, 0, 0, "")
+
+    extension = EXPORT_EXTENSIONS[settings.kind]
+    if settings.per_stack:
+        page = _clamp_index(index, count)
+        stacks = (written[page],)
+        bounds = content_bounds(stacks)
+        include_paper = False
+        red: tuple[BoardStack, ...] = ()
+        show_pager = count >= 2
+        file_name = export_file_names(project, written, extension)[page]
+    else:
+        page = 0
+        stacks = written
+        show_pager = False
+        file_name = one_file_name(project, extension)
+        if settings.whole_paper:
+            width_mm, height_mm = document.page.size_mm()
+            bounds = QRectF(0.0, 0.0, width_mm, height_mm)
+            include_paper = True
+            red = plan.outside
+        else:
+            bounds = content_bounds(stacks)
+            include_paper = False
+            red = ()
+
+    fit = QRectF(bounds)
+    for stack in red:
+        fit = _union_rect(fit, stack_page_polygon(stack).boundingRect())
+    checkerboard = not include_paper and settings.kind in ("png", "svg")
+    return ExportScene(
+        stacks,
+        bounds,
+        include_paper,
+        checkerboard,
+        red,
+        fit,
+        show_pager,
+        page,
+        count,
+        file_name,
+    )
+
+
 def sample_export_name(project: str, stacks: Sequence[BoardStack], *, kind: str, per_stack: bool) -> str:
     """The first file that would be written. Empty when nothing will be written."""
     if not stacks:

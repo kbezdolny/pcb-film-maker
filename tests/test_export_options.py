@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtWidgets import QDialog, QFileDialog
 
@@ -15,6 +16,7 @@ from pcb_film.export_plan import (
     ExportSettings,
     content_bounds,
     export_file_names,
+    export_scene,
     plan_export,
     sanitize_stack_name,
     settings_after_format,
@@ -230,9 +232,12 @@ def test_dialog_follows_the_format_and_the_split(qapp, fixture_dir: Path) -> Non
     assert dialog.settings().per_stack is True
     assert dialog.settings().whole_paper is False
     assert not dialog._whole.isEnabled()
+    assert dialog._file.isHidden()
     assert dialog._file.text() == "amp_Power.svg"
 
     dialog._per_stack.setChecked(False)
+    assert not dialog._file.isHidden()
+    assert dialog._whole.isEnabled()
     assert dialog.settings().whole_paper is False
     dialog._format.setCurrentIndex(dialog._format.findData("pdf"))
     assert dialog.settings().whole_paper is True
@@ -295,6 +300,113 @@ def test_a_finished_export_is_remembered_and_a_cancelled_one_is_not(
     window._export()
     assert window._export_settings.kind == "svg"
     window.close()
+
+
+def _place_pair(document: FilmDocument, fixture_dir: Path):
+    first = _board(document, fixture_dir, "First")
+    second = _board(document, fixture_dir, "Second")
+    width, height = first.size_mm()
+    document.page.set_custom(width * 2.0 + 30.0, height + 20.0)
+    first.x_mm = 10.0
+    first.y_mm = 10.0
+    second.x_mm = width + 20.0
+    second.y_mm = 10.0
+    document.select(None)
+    return first, second
+
+
+def test_preview_pages_drawings_and_hides_a_single_file(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    first, second = _place_pair(document, fixture_dir)
+    plan = plan_export(document)
+    single = export_scene(document, plan, ExportSettings(), "amp", 0)
+    assert single.show_pager is False
+    assert single.include_paper is True
+    assert single.red == ()
+    assert single.stacks == (first, second)
+
+    split = ExportSettings("pdf", False, True, 600)
+    first_page = export_scene(document, plan, split, "amp", 0)
+    second_page = export_scene(document, plan, split, "amp", 9)
+    assert first_page.show_pager is True
+    assert first_page.red == ()
+    assert first_page.include_paper is False
+    assert first_page.checkerboard is False
+    assert first_page.index == 0
+    assert first_page.count == 2
+    assert first_page.stacks == (first,)
+    assert first_page.file_name == "amp_First.pdf"
+    assert second_page.index == 1
+    assert second_page.stacks == (second,)
+    assert second_page.file_name == "amp_Second.pdf"
+
+    png = export_scene(document, plan, ExportSettings("png", False, False, 300), "amp", 0)
+    jpeg = export_scene(document, plan, ExportSettings("jpeg", False, False, 1200), "amp", 0)
+    assert png.checkerboard is True
+    assert jpeg.checkerboard is False
+    assert png.fit == jpeg.fit
+
+
+def test_whole_paper_preview_outlines_a_board_off_the_sheet(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    document.page.set_custom(120.0, 90.0)
+    board = _board(document, fixture_dir, "Board")
+    board.x_mm = 10.0
+    board.y_mm = 12.0
+    outside = _board(document, fixture_dir, "Outside")
+    outside.x_mm = 200.0
+    outside.y_mm = 12.0
+    document.select(None)
+    plan = plan_export(document)
+    scene = export_scene(document, plan, ExportSettings(), "amp", 0)
+    assert scene.stacks == (board,)
+    assert scene.red == (outside,)
+    assert scene.include_paper is True
+    assert scene.show_pager is False
+    assert scene.fit.right() > 120.0
+
+    drawing = export_scene(document, plan, ExportSettings("svg", False, False, 600), "amp", 0)
+    assert drawing.red == ()
+    assert drawing.checkerboard is True
+    assert drawing.stacks == (board,)
+
+    document.select(board.id)
+    selected = export_scene(document, plan_export(document), ExportSettings(), "amp", 0)
+    assert selected.red == ()
+    assert selected.stacks == (board,)
+
+    document.select(outside.id)
+    empty = export_scene(document, plan_export(document), ExportSettings(), "amp", 0)
+    assert empty.stacks == ()
+    assert empty.red == ()
+    assert empty.show_pager is False
+
+
+def test_dialog_pager_steps_through_stack_files(qapp, fixture_dir: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    _place_pair(document, fixture_dir)
+    dialog = ExportDialog(document, "amp", ExportSettings())
+    assert dialog._pager.isHidden()
+    assert not dialog._prev.autoDefault()
+    assert not dialog._next.autoDefault()
+    assert dialog._prev.focusPolicy() == Qt.FocusPolicy.NoFocus
+    dialog._per_stack.setChecked(True)
+    assert not dialog._pager.isHidden()
+    assert dialog._page.text() == "1 / 2"
+    assert dialog._page_file.text() == "amp_First.pdf"
+    assert not dialog._prev.isEnabled()
+    assert dialog._next.isEnabled()
+    dialog._next.click()
+    assert dialog._page.text() == "2 / 2"
+    assert dialog._page_file.text() == "amp_Second.pdf"
+    assert not dialog._next.isEnabled()
+    dialog._prev.click()
+    assert dialog._page.text() == "1 / 2"
+    assert dialog._file.text() == "amp_First.pdf"
+    dialog.close()
 
 
 def test_a_split_that_fails_keeps_the_files_already_written(qapp, fixture_dir: Path, tmp_path: Path) -> None:
