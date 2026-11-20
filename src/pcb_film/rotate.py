@@ -87,6 +87,45 @@ def orbit_point(point: QPointF, center: QPointF, degrees: float) -> QPointF:
     return transform.map(point)
 
 
+def corner_outward(polygon: QPolygonF, index: int) -> tuple[float, float]:
+    """Unit vector from a corner into the open side, along the angle bisector.
+
+    The two edges leave the corner into the board, so their sum points inward.
+    The opposite direction is the middle of the open quadrant.
+    """
+    count = polygon.size()
+    if count < 3 or index < 0 or index >= count:
+        return (0.0, -1.0)
+    corner = polygon.at(index)
+    edges: list[tuple[float, float]] = []
+    for neighbor in ((index - 1) % count, (index + 1) % count):
+        other = polygon.at(neighbor)
+        dx = other.x() - corner.x()
+        dy = other.y() - corner.y()
+        length = math.hypot(dx, dy)
+        if length == 0.0:
+            return (0.0, -1.0)
+        edges.append((dx / length, dy / length))
+    inward_x = edges[0][0] + edges[1][0]
+    inward_y = edges[0][1] + edges[1][1]
+    length = math.hypot(inward_x, inward_y)
+    if length == 0.0:
+        return (0.0, -1.0)
+    return (-inward_x / length, -inward_y / length)
+
+
+def arrow_turn(outward_x: float, outward_y: float, bulge_clockwise: float) -> float:
+    """Clockwise degrees that aim a mark onto ``(outward_x, outward_y)``.
+
+    ``bulge_clockwise`` is where the mark already points, measured clockwise
+    from the right, with y down. ``QPainter.rotate`` uses that same sense.
+    """
+    if outward_x == 0.0 and outward_y == 0.0:
+        return 0.0
+    desired = math.degrees(math.atan2(outward_y, outward_x))
+    return desired - bulge_clockwise
+
+
 def outside_corner(polygon: QPolygonF, point: QPointF, slop_mm: float) -> tuple[int, float] | None:
     """The nearest corner within ``slop_mm``, when ``point`` is outside the board.
 

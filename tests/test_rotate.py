@@ -5,10 +5,19 @@ from __future__ import annotations
 import math
 
 import pytest
-from PySide6.QtCore import QPointF
-from PySide6.QtGui import QPolygonF
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QPolygonF, QTransform
 
-from pcb_film.rotate import group_center, orbit_point, outside_corner, pointer_sweep, rotation_delta, snap_degrees
+from pcb_film.rotate import (
+    arrow_turn,
+    corner_outward,
+    group_center,
+    orbit_point,
+    outside_corner,
+    pointer_sweep,
+    rotation_delta,
+    snap_degrees,
+)
 
 
 def test_a_free_sweep_is_added_and_a_shift_lands_on_15(qapp) -> None:
@@ -53,6 +62,39 @@ def test_a_group_turns_about_the_middle_of_the_boards(qapp) -> None:
     stayed = orbit_point(center, center, 90.0)
     assert stayed.x() == pytest.approx(center.x())
     assert stayed.y() == pytest.approx(center.y())
+
+
+def test_the_arrow_aims_out_of_each_corner(qapp) -> None:
+    del qapp
+    polygon = QPolygonF(
+        [
+            QPointF(0.0, 0.0),
+            QPointF(40.0, 0.0),
+            QPointF(40.0, 10.0),
+            QPointF(0.0, 10.0),
+        ]
+    )
+    # A wide board still opens on the 45° bisector, not along its diagonal.
+    expect = (
+        (-math.sqrt(0.5), -math.sqrt(0.5)),
+        (math.sqrt(0.5), -math.sqrt(0.5)),
+        (math.sqrt(0.5), math.sqrt(0.5)),
+        (-math.sqrt(0.5), math.sqrt(0.5)),
+    )
+    for index, (out_x, out_y) in enumerate(expect):
+        found_x, found_y = corner_outward(polygon, index)
+        assert found_x == pytest.approx(out_x)
+        assert found_y == pytest.approx(out_y)
+        # A mark that already points down needs this clockwise turn to follow.
+        assert arrow_turn(found_x, found_y, 90.0) == pytest.approx(math.degrees(math.atan2(found_y, found_x)) - 90.0)
+    assert arrow_turn(0.0, 1.0, 90.0) == pytest.approx(0.0)
+    assert arrow_turn(0.0, 0.0, 90.0) == 0.0
+    turned = QTransform().rotate(35.0).map(polygon)
+    for index in range(turned.size()):
+        out_x, out_y = corner_outward(turned, index)
+        corner = turned.at(index)
+        step = QPointF(corner.x() + out_x, corner.y() + out_y)
+        assert not turned.containsPoint(step, Qt.FillRule.OddEvenFill)
 
 
 def test_outside_corner_is_the_near_corner_and_the_inside_is_a_miss(qapp) -> None:
