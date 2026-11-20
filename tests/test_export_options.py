@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtWidgets import QDialog, QFileDialog
 
@@ -386,6 +387,9 @@ def test_dialog_pager_steps_through_stack_files(qapp, fixture_dir: Path) -> None
     _place_pair(document, fixture_dir)
     dialog = ExportDialog(document, "amp", ExportSettings())
     assert dialog._pager.isHidden()
+    assert not dialog._prev.autoDefault()
+    assert not dialog._next.autoDefault()
+    assert dialog._prev.focusPolicy() == Qt.FocusPolicy.NoFocus
     dialog._per_stack.setChecked(True)
     assert not dialog._pager.isHidden()
     assert dialog._page.text() == "1 / 2"

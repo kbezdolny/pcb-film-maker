@@ -63,12 +63,10 @@ class ExportDialog(QDialog):
         self._page_index = 0
 
         self._preview = ExportPreview(self._film)
-        self._prev = QPushButton("‹")
-        self._prev.setToolTip("Previous file")
+        self._prev = self._pager_button("‹", "Previous file")
         self._page = QLabel("1 / 1")
         self._page.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._next = QPushButton("›")
-        self._next.setToolTip("Next file")
+        self._next = self._pager_button("›", "Next file")
         self._page_file = QLabel()
         self._page_file.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._page_file.setWordWrap(True)
@@ -142,6 +140,19 @@ class ExportDialog(QDialog):
         self._prev.clicked.connect(self._previous_page)
         self._next.clicked.connect(self._next_page)
         self._refresh_file()
+
+    def _pager_button(self, label: str, tip: str) -> QPushButton:
+        """A page step that does not become the dialog's default button.
+
+        A push button in a dialog turns into the default when it is clicked, so
+        the heavy border jumps from Export onto the arrow and back.
+        """
+        button = QPushButton(label)
+        button.setToolTip(tip)
+        button.setAutoDefault(False)
+        button.setDefault(False)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        return button
 
     def plan(self) -> ExportPlan:
         return self._plan
