@@ -1,15 +1,19 @@
-"""The export dialog: format, sheet or drawing, one file or one per stack, and DPI."""
+"""The export dialog: a preview of the file, then format, sheet or drawing, and DPI."""
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from pcb_film.document import FilmDocument
@@ -18,12 +22,14 @@ from pcb_film.export_plan import (
     EXPORT_KINDS,
     ExportPlan,
     ExportSettings,
+    export_scene,
     plan_export,
     sample_export_name,
     settings_after_format,
     settings_after_per_stack,
     stacks_label,
 )
+from pcb_film.ui.export_preview import ExportPreview, FilmHandle
 
 _KIND_LABELS = {"pdf": "PDF", "png": "PNG", "jpeg": "JPEG", "svg": "SVG"}
 # The skipped boards are the one row that changes what the file will contain.
@@ -46,10 +52,43 @@ class ExportDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Export")
+        self.setMinimumSize(760, 460)
+        # The sheet is a QObject. Keeping it on a plain handle stops Qt from
+        # freeing it with the dialog and then freeing it again at shutdown.
+        self._film = FilmHandle(document)
         self._project = project_token
         self._plan = plan_export(document)
         self._had_selection = bool(document.selected_stack_ids)
         self._settings = settings
+        self._page_index = 0
+
+        self._preview = ExportPreview(self._film)
+        self._prev = QPushButton("‹")
+        self._prev.setToolTip("Previous file")
+        self._page = QLabel("1 / 1")
+        self._page.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._next = QPushButton("›")
+        self._next.setToolTip("Next file")
+        self._page_file = QLabel()
+        self._page_file.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._page_file.setWordWrap(True)
+
+        pager_row = QHBoxLayout()
+        pager_row.setContentsMargins(0, 0, 0, 0)
+        pager_row.addStretch(1)
+        pager_row.addWidget(self._prev)
+        pager_row.addWidget(self._page)
+        pager_row.addWidget(self._next)
+        pager_row.addStretch(1)
+        self._pager = QWidget()
+        pager_box = QVBoxLayout(self._pager)
+        pager_box.setContentsMargins(0, 0, 0, 0)
+        pager_box.addLayout(pager_row)
+        pager_box.addWidget(self._page_file)
+
+        preview_col = QVBoxLayout()
+        preview_col.addWidget(self._preview, 1)
+        preview_col.addWidget(self._pager)
 
         self._format = QComboBox()
         for kind in EXPORT_KINDS:
@@ -84,15 +123,24 @@ class ExportDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
+        right = QVBoxLayout()
+        right.addLayout(form)
+        right.addStretch(1)
+        right.addWidget(buttons)
+
+        body = QHBoxLayout()
+        body.addLayout(preview_col, 1)
+        body.addLayout(right)
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addWidget(buttons)
+        layout.addLayout(body)
 
         self._apply_settings(settings)
         self._format.currentIndexChanged.connect(self._format_changed)
         self._per_stack.toggled.connect(self._per_stack_changed)
         self._whole.toggled.connect(self._whole_changed)
         self._dpi.currentIndexChanged.connect(self._dpi_changed)
+        self._prev.clicked.connect(self._previous_page)
+        self._next.clicked.connect(self._next_page)
         self._refresh_file()
 
     def plan(self) -> ExportPlan:
@@ -143,12 +191,23 @@ class ExportDialog(QDialog):
 
     def _whole_changed(self, checked: bool) -> None:
         self._settings = ExportSettings(self._settings.kind, checked, self._settings.per_stack, self._settings.dpi)
+        self._refresh_preview()
 
     def _dpi_changed(self) -> None:
         dpi = self._dpi.currentData()
         if not isinstance(dpi, int):
             return
         self._settings = ExportSettings(self._settings.kind, self._settings.whole_paper, self._settings.per_stack, dpi)
+
+    def _previous_page(self) -> None:
+        self._step_page(-1)
+
+    def _next_page(self) -> None:
+        self._step_page(1)
+
+    def _step_page(self, delta: int) -> None:
+        self._page_index += delta
+        self._refresh_preview()
 
     def _refresh_file(self) -> None:
         self._file.setText(
@@ -159,3 +218,16 @@ class ExportDialog(QDialog):
                 per_stack=self._settings.per_stack,
             )
         )
+        self._refresh_preview()
+
+    def _refresh_preview(self) -> None:
+        scene = export_scene(self._film.document, self._plan, self._settings, self._project, self._page_index)
+        self._page_index = scene.index
+        self._preview.set_scene(scene)
+        self._pager.setVisible(scene.show_pager)
+        if not scene.show_pager:
+            return
+        self._page.setText(f"{scene.index + 1} / {scene.count}")
+        self._page_file.setText(scene.file_name)
+        self._prev.setEnabled(scene.index > 0)
+        self._next.setEnabled(scene.index + 1 < scene.count)
