@@ -6,11 +6,18 @@ import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QTimer, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragMoveEvent, QDropEvent, QImage, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from pcb_film.document import FilmDocument
 from pcb_film.render import paint_document
-from pcb_film.ui.file_explorer import ROLE_LAYER, ROLE_STACK
+from pcb_film.ui.file_explorer import (
+    ROLE_FOLDED,
+    ROLE_LAYER,
+    ROLE_SHOWN,
+    ROLE_STACK,
+    ROLE_SUFFIX,
+    shorten_file_name,
+)
 from pcb_film.ui.main_window import MainWindow
 
 
@@ -68,7 +75,11 @@ def test_main_window_selection_sync(qapp, fixture_dir: Path) -> None:
 
     copper.invert = True
     doc.notify_structure()
-    assert "inverted" in window.explorer.list.item(2).text() or "inverted" in window.explorer.list.item(1).text()
+    suffixes = [
+        window.explorer.list.item(row).data(ROLE_SUFFIX) or ""
+        for row in range(window.explorer.list.count())
+    ]
+    assert any("inverted" in suffix and "[" not in suffix for suffix in suffixes)
 
     found_copper = False
     for row in range(window.explorer.list.count()):
@@ -103,6 +114,41 @@ def test_long_path_does_not_widen_the_window(qapp, fixture_dir: Path, tmp_path: 
     row = next(listing.item(index) for index in range(listing.count()) if listing.item(index).data(ROLE_LAYER))
     assert row.toolTip() == source.name
     assert listing.horizontalScrollBar().maximum() == 0
+    window.close()
+
+
+def test_file_rows_pad_the_name_inside_the_row(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window.resize(1100, 800)
+    window.show()
+    qapp.processEvents()
+    window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    qapp.processEvents()
+    listing = window.explorer.list
+    first = listing.visualItemRect(listing.item(0))
+    second = listing.visualItemRect(listing.item(1))
+    # QRect.bottom is the last pixel, so adjacent rows differ by one.
+    assert second.top() - first.bottom() <= 1
+    option = QStyleOptionViewItem()
+    listing.initViewItemOption(option)
+    option.rect = first
+    text = listing.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, listing)
+    assert text.left() >= first.left() + 10
+    assert text.top() >= first.top() + 6
+    assert text.bottom() <= first.bottom() - 6
+    # Selecting the imported file marks that row, not the stack above it.
+    assert listing.item(0).background().style() == Qt.BrushStyle.NoBrush
+    tint = listing.item(1).background().color()
+    assert (tint.red(), tint.green(), tint.blue(), tint.alpha()) == (30, 120, 220, 26)
+    # The wash stays inside the row. The corners keep the list colour.
+    image = listing.viewport().grab().toImage()
+    outside = image.pixelColor(second.left() + 1, second.top() + 1)
+    inside = image.pixelColor(second.left() + 10, second.top() + 6)
+    # A long name lays the row out past the viewport, so the right inset can sit off screen.
+    below = image.pixelColor(second.left() + 10, second.bottom() - 1)
+    assert inside.blue() > outside.blue() + 8
+    assert abs(below.blue() - outside.blue()) <= 8
     window.close()
 
 
@@ -758,7 +804,7 @@ def test_stack_arrow_hides_and_shows_its_files(qapp, fixture_dir: Path) -> None:
 
     _click_stack_arrow(window, stack.id)
     qapp.processEvents()
-    assert _stack_header(window, stack.id).text().startswith("▸")
+    assert _stack_header(window, stack.id).data(ROLE_FOLDED) is True
     assert not _has_file_row(window, copper)
     assert _has_file_row(window, other.layers[0].id)
     assert window.document.selected_stack_id == other.id
@@ -779,8 +825,43 @@ def test_stack_arrow_hides_and_shows_its_files(qapp, fixture_dir: Path) -> None:
 
     _menu_action(window, _stack_header(window, stack.id), "Expand").trigger()
     qapp.processEvents()
-    assert _stack_header(window, stack.id).text().startswith("▾")
+    assert _stack_header(window, stack.id).data(ROLE_FOLDED) is False
     assert _has_file_row(window, copper)
+    window.close()
+
+
+def test_file_rows_name_the_file_and_an_eye_shows_a_hidden_one(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    qapp.processEvents()
+    header = _stack_header(window, stack.id)
+    file_row = _file_row(window, stack.layers[0].id)
+    assert header.text() == shorten_file_name(stack.name)
+    assert "●" not in header.text() and "▸" not in header.text()
+    assert file_row.text() == shorten_file_name(stack.layers[0].name)
+    assert file_row.data(ROLE_SUFFIX) == "F.Cu"
+    assert file_row.data(ROLE_SHOWN) is True
+    listing = window.explorer.list
+    rect = listing.visualItemRect(file_row)
+    # The eye is the column just left of the name, after the chevron gutter.
+    eye = QPoint(rect.left() + 40, rect.center().y())
+    QTest.mouseClick(listing.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, eye)
+    qapp.processEvents()
+    assert stack.layers[0].visible is False
+
+    file_row = _file_row(window, stack.layers[0].id)
+    rect = listing.visualItemRect(file_row)
+    QTest.mouseClick(
+        listing.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(rect.left() + 40, rect.center().y()),
+    )
+    qapp.processEvents()
+    assert stack.layers[0].visible is True
     window.close()
 
 

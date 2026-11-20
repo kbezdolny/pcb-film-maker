@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QDateTime, QSize, QTimeZone, Qt, Signal
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QFontMetrics, QKeyEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -23,7 +23,7 @@ from pcb_film.ui.file_explorer import FILE_NAME_PX
 # The start column stays a narrow centered strip, not a full-width bar.
 _PANEL_RATIO = 0.30
 _MISSING = "#8a8a8a"
-_MUTED = "#6a6a6a"
+_MUTED = "palette(placeholder-text)"
 
 
 def _format_used(used_at: str) -> str:
@@ -52,6 +52,15 @@ class _ElidingLabel(QLabel):
             width = min(width, self._max_px)
         self.setText(self.fontMetrics().elidedText(self._full, self._mode, max(0, width)))
         super().resizeEvent(event)
+
+
+def _glyph_drop(button: QToolButton) -> int:
+    """How far the drawn mark sits below the middle of its font box, in pixels."""
+    metrics = QFontMetrics(button.font())
+    glyph = metrics.tightBoundingRect(button.text())
+    font_middle = (-metrics.ascent() + metrics.descent()) / 2
+    glyph_middle = glyph.y() + glyph.height() / 2
+    return max(0, round(glyph_middle - font_middle))
 
 
 class _RecentRow(QWidget):
@@ -91,11 +100,20 @@ class _RecentRow(QWidget):
         self._remove.setToolTip("Remove from recent")
         self._remove.setCursor(Qt.CursorShape.PointingHandCursor)
         self._remove.setStyleSheet(
-            "QToolButton { border: none; background: transparent; color: #6a6a6a; font-size: 16px; padding: 0 4px; }"
+            "QToolButton { border: none; background: transparent; color: palette(placeholder-text);"
+            " font-size: 16px; padding: 0 4px; }"
             "QToolButton:hover { color: palette(window-text); }"
         )
         self._remove.clicked.connect(self.remove_requested.emit)
-        outer.addWidget(self._remove, 0, Qt.AlignmentFlag.AlignVCenter)
+        # The cross sits low in the font box. The seat lifts that mark up to the date.
+        self._remove.ensurePolished()
+        lift = _glyph_drop(self._remove)
+        seat = QWidget()
+        seat_layout = QVBoxLayout(seat)
+        seat_layout.setContentsMargins(0, 0, 0, lift * 2)
+        seat_layout.setSpacing(0)
+        seat_layout.addWidget(self._remove)
+        outer.addWidget(seat, 0, Qt.AlignmentFlag.AlignVCenter)
         # The words pass the click to this row, and the list opens the project.
         # The cross keeps its own click.
         for label in (self._name, self._when, self._path):
@@ -123,8 +141,11 @@ class StartPage(QWidget):
 
         title = QLabel("Welcome to PCB Film Maker")
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        title.setStyleSheet("font-size: 22px; font-weight: 600;")
-        column.addWidget(title)
+        # A stylesheet here paints the words black and ignores the theme.
+        heading = title.font()
+        heading.setBold(True)
+        heading.setPixelSize(26)
+        title.setFont(heading)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -152,7 +173,7 @@ class StartPage(QWidget):
         self._list.setStyleSheet(
             "QListWidget { background: transparent; outline: none; }"
             "QListWidget::item { border-radius: 6px; }"
-            "QListWidget::item:hover { background: rgba(0, 0, 0, 0.04); }"
+            "QListWidget::item:hover { background: palette(alternate-base); }"
             "QListWidget::item:selected, QListWidget::item:selected:!active {"
             " background: rgba(30, 120, 220, 0.10);"
             " color: palette(text);"
@@ -161,7 +182,13 @@ class StartPage(QWidget):
         self._list.itemClicked.connect(self._activate)
         self._list.itemActivated.connect(self._activate)
         column.addWidget(self._list)
-        band.addWidget(self._panel)
+        # The title sits above the narrow column, so a larger heading is not cut off by it.
+        stack = QVBoxLayout()
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(16)
+        stack.addWidget(title)
+        stack.addWidget(self._panel, 0, Qt.AlignmentFlag.AlignHCenter)
+        band.addLayout(stack)
         band.addStretch(1)
         root.addLayout(band)
         root.addStretch(1)

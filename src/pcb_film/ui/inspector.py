@@ -89,6 +89,8 @@ class Inspector(QWidget):
 
         self.place_box = QGroupBox("Stack placement")
         place_form = QFormLayout(self.place_box)
+        # "Rotation" sets the label column. Left-aligned "X" and "Y" then sit far from their fields.
+        place_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.group_hint = QLabel(
             "X, Y, and rotation shift every selected stack by the same amount. "
             "Switches apply to all of them. The name is this stack."
@@ -129,10 +131,10 @@ class Inspector(QWidget):
         place_form.addRow("Name", self.stack_name)
         place_form.addRow(self.stack_visible_check)
         place_form.addRow(self.show_name_check)
+        place_form.addRow(self.mirror_check)
+        place_form.addRow("Rotation", self.rot_spin)
         place_form.addRow("X", self.x_spin)
         place_form.addRow("Y", self.y_spin)
-        place_form.addRow("Rotation", self.rot_spin)
-        place_form.addRow(self.mirror_check)
         place_form.addRow(frame_row)
         place_form.addRow(self.marks_check)
         layout.addWidget(self.place_box)

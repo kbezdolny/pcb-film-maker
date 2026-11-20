@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QImage,
     QMouseEvent,
     QPainter,
+    QPalette,
     QPen,
     QPolygonF,
     QTransform,
@@ -46,9 +47,6 @@ _CLICK_SLOP_PX = 4
 # The magnet is a screen distance, so zooming in makes it tighter in millimetres.
 _SNAP_PX = 6.0
 _GUIDE = QColor(224, 48, 160)
-_RULER_FILL = QColor(32, 34, 38)
-_RULER_INK = QColor(228, 230, 234)
-_RULER_EDGE = QColor(18, 19, 22)
 _POINTER = QColor(196, 40, 40)
 # Ticks stay in proportion with the 18px bar. The face is the middle of the
 # 8px size that shrank with the bar and the 11px size that was too large.
@@ -112,6 +110,7 @@ class PaperCanvas(QWidget):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._open_stack_menu)
         self._unit = "mm"
+        self._backdrop = QColor(PAGE_BACKDROP)
         self._zoom = 1.0
         # Until the wheel is used, the sheet is fitted in the window.
         self._fitted = True
@@ -168,6 +167,18 @@ class PaperCanvas(QWidget):
 
     def set_display_unit(self, unit: str) -> None:
         self._unit = unit
+
+    def set_backdrop(self, color: QColor) -> None:
+        """The on-screen margin around the sheet. Print and PDF do not use it."""
+        self._backdrop = QColor(color)
+        self._backdrop.setAlpha(255)
+        self.update()
+
+    def changeEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().changeEvent(event)
+        # Rulers read the theme from the palette, so a settings change has to redraw them.
+        if event.type() == QEvent.Type.PaletteChange:
+            self.update()
         self.update()
 
     def _page_fit_pixels_per_mm(self) -> float:
@@ -366,7 +377,7 @@ class PaperCanvas(QWidget):
         self._refine_now = False
         self._forget_removed_stacks()
         painter = QPainter(self)
-        painter.fillRect(self.rect(), PAGE_BACKDROP)
+        painter.fillRect(self.rect(), self._backdrop)
         content = QRectF(RULER_PX, RULER_PX, max(0.0, self.width() - RULER_PX), max(0.0, self.height() - RULER_PX))
         painter.save()
         painter.setClipRect(content)
@@ -673,19 +684,21 @@ class PaperCanvas(QWidget):
 
     def _paint_rulers(self, painter: QPainter) -> None:
         painter.save()
+        fill = self._ruler_fill()
+        ink = self._ruler_ink()
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_RULER_FILL)
+        painter.setBrush(fill)
         painter.drawRect(QRectF(0.0, 0.0, self.width(), RULER_PX))
         painter.drawRect(QRectF(0.0, 0.0, RULER_PX, self.height()))
         font = painter.font()
         font.setPixelSize(_RULER_FONT_PX)
         painter.setFont(font)
-        self._paint_horizontal_ticks(painter)
-        self._paint_vertical_ticks(painter)
+        self._paint_horizontal_ticks(painter, ink)
+        self._paint_vertical_ticks(painter, ink)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_RULER_FILL)
+        painter.setBrush(fill)
         painter.drawRect(QRectF(0.0, 0.0, RULER_PX, RULER_PX))
-        painter.setPen(_RULER_INK)
+        painter.setPen(ink)
         unit = "in" if self._unit == "in" else "mm"
         painter.drawText(QRectF(0.0, 0.0, RULER_PX, RULER_PX), Qt.AlignmentFlag.AlignCenter, unit)
         if self._pointer is not None:
@@ -694,7 +707,7 @@ class PaperCanvas(QWidget):
             painter.setPen(pen)
             painter.drawLine(self._pointer.x(), 0, self._pointer.x(), int(RULER_PX))
             painter.drawLine(0, self._pointer.y(), int(RULER_PX), self._pointer.y())
-        edge = QPen(_RULER_EDGE)
+        edge = QPen(self._ruler_edge())
         edge.setWidthF(1.0)
         painter.setPen(edge)
         # Sit the hairline on the last pixel of the bar, not across the gray margin.
@@ -709,7 +722,17 @@ class PaperCanvas(QWidget):
             return minor_step(pixels_per_mm * MM_PER_INCH, inches=True) * MM_PER_INCH
         return minor_step(pixels_per_mm, inches=False)
 
-    def _paint_horizontal_ticks(self, painter: QPainter) -> None:
+    def _ruler_fill(self) -> QColor:
+        # The ruler is the strip behind the sheet, a step darker than the panels.
+        return self.palette().color(QPalette.ColorRole.Base)
+
+    def _ruler_ink(self) -> QColor:
+        return self.palette().color(QPalette.ColorRole.WindowText)
+
+    def _ruler_edge(self) -> QColor:
+        return self.palette().color(QPalette.ColorRole.Shadow)
+
+    def _paint_horizontal_ticks(self, painter: QPainter, ink: QColor) -> None:
         step_mm = self._tick_step_mm()
         if step_mm <= 0.0 or self.width() <= RULER_PX:
             return
@@ -717,7 +740,7 @@ class PaperCanvas(QWidget):
         right = self.mm_from_widget(QPoint(self.width(), int(RULER_PX))).x()
         painter.save()
         painter.setClipRect(QRectF(RULER_PX, 0.0, self.width() - RULER_PX, RULER_PX))
-        painter.setPen(_RULER_INK)
+        painter.setPen(ink)
         start = math.floor(left / step_mm) * step_mm
         guard = 0
         page_mm = start
@@ -732,7 +755,7 @@ class PaperCanvas(QWidget):
             page_mm += step_mm
         painter.restore()
 
-    def _paint_vertical_ticks(self, painter: QPainter) -> None:
+    def _paint_vertical_ticks(self, painter: QPainter, ink: QColor) -> None:
         step_mm = self._tick_step_mm()
         if step_mm <= 0.0 or self.height() <= RULER_PX:
             return
@@ -740,7 +763,7 @@ class PaperCanvas(QWidget):
         bottom = self.mm_from_widget(QPoint(int(RULER_PX), self.height())).y()
         painter.save()
         painter.setClipRect(QRectF(0.0, RULER_PX, RULER_PX, self.height() - RULER_PX))
-        painter.setPen(_RULER_INK)
+        painter.setPen(ink)
         start = math.floor(top / step_mm) * step_mm
         guard = 0
         page_mm = start

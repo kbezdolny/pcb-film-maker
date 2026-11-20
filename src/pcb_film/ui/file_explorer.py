@@ -1,15 +1,19 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, Qt, Signal
+from collections.abc import Callable
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QDragEnterEvent,
+    QPalette,
     QDragLeaveEvent,
     QDragMoveEvent,
     QDropEvent,
     QFontMetrics,
     QKeyEvent,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPen,
@@ -23,6 +27,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QStyle,
+    QStyledItemDelegate,
     QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
@@ -34,6 +39,17 @@ from pcb_film.stack import BoardStack
 
 ROLE_STACK = Qt.ItemDataRole.UserRole
 ROLE_LAYER = Qt.ItemDataRole.UserRole + 1
+# True on a folded stack header, False on an open one. File rows leave it unset.
+ROLE_FOLDED = Qt.ItemDataRole.UserRole + 2
+# True when the row is shown, False when it is hidden. Unset on the empty-stack placeholder.
+ROLE_SHOWN = Qt.ItemDataRole.UserRole + 3
+# The quiet text after a file name: its role, and "inverted" when that file is flipped.
+ROLE_SUFFIX = Qt.ItemDataRole.UserRole + 4
+# The chevron column is shared by the stack name and the files under it, so the names line up.
+_CHEVRON = 14
+# Space between the arrow and the name. The fold hit still covers everything left of the name.
+_CHEVRON_GAP = 6
+_EYE = 16
 # A long file name keeps its start and its end inside this width.
 FILE_NAME_PX = 160
 
@@ -44,6 +60,13 @@ def shorten_file_name(name: str) -> str:
 
 # Same blue as the paper outline, at 10% opacity, so the list only hints at the selection.
 _GROUP_BACKGROUND = QBrush(QColor(30, 120, 220, 26))
+_SELECTION_LINE = QColor(30, 120, 220, 170)
+# The name sits inside the wash, and the wash sits inside the row. A full-row wash
+# hides this, because the row and the list are the same colour until a stack is selected.
+_ROW_PAD_X = 12
+_ROW_PAD_Y = 8
+_SELECTION_INSET_X = 6
+_SELECTION_INSET_Y = 4
 # The window shortcut moves the selected stacks. The list would otherwise keep these
 # keys for changing the current row, and that shortcut would never run.
 _NUDGE_KEYS = frozenset(
@@ -54,6 +77,72 @@ _NUDGE_KEYS = frozenset(
         Qt.Key.Key_Down,
     }
 )
+
+
+def _item_text_rect(view: QListWidget, item_rect: QRect) -> QRect:
+    option = QStyleOptionViewItem()
+    view.initViewItemOption(option)
+    option.rect = item_rect
+    text = view.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, view)
+    # A long name lays the row out past the viewport. Keep the drawn part on screen.
+    visible = view.viewport().rect().adjusted(0, 0, -_ROW_PAD_X, 0)
+    return text.intersected(visible)
+
+
+def _eye_rect(text_rect: QRect) -> QRect:
+    """The eye sits just left of the name, after the chevron column."""
+    left = text_rect.left() + _CHEVRON + _CHEVRON_GAP
+    return QRect(left, text_rect.top(), _EYE, text_rect.height())
+
+
+def _name_left(text_rect: QRect) -> int:
+    return _eye_rect(text_rect).right() + 1 + _CHEVRON_GAP
+
+
+def _draw_chevron(painter: QPainter, rect: QRect, folded: bool, color: QColor) -> None:
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(color)
+    pen.setWidthF(1.4)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    center_x = rect.center().x()
+    center_y = rect.center().y()
+    if folded:
+        points = (
+            QPointF(center_x - 2, center_y - 4),
+            QPointF(center_x + 3, center_y),
+            QPointF(center_x - 2, center_y + 4),
+        )
+    else:
+        points = (
+            QPointF(center_x - 4, center_y - 2),
+            QPointF(center_x, center_y + 3),
+            QPointF(center_x + 4, center_y - 2),
+        )
+    painter.drawPolyline(points)
+    painter.restore()
+
+
+def _draw_eye(painter: QPainter, rect: QRect, color: QColor, *, closed: bool) -> None:
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(color)
+    pen.setWidthF(1.2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    center_x = float(rect.center().x())
+    center_y = float(rect.center().y())
+    painter.drawEllipse(QPointF(center_x, center_y), 6.0, 3.5)
+    painter.setBrush(color)
+    painter.drawEllipse(QPointF(center_x, center_y), 1.6, 1.6)
+    if closed:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawLine(QPointF(center_x - 7, center_y - 5), QPointF(center_x + 7, center_y + 5))
+    painter.restore()
 
 
 def _yields_arrow_to_nudge(event: QKeyEvent) -> bool:
@@ -72,6 +161,7 @@ class LayerList(QListWidget):
     layer_moved = Signal(str, int)
     multi_clicked = Signal(QListWidgetItem, int)
     fold_clicked = Signal(str)
+    eye_clicked = Signal(QListWidgetItem)
     _LINE = QColor(30, 120, 220)
 
     def __init__(self) -> None:
@@ -112,7 +202,7 @@ class LayerList(QListWidget):
         if self._modified_press(event):
             event.accept()
             return
-        if self._fold_press(event):
+        if self._eye_press(event) or self._fold_press(event):
             event.accept()
             return
         super().mousePressEvent(event)
@@ -137,24 +227,42 @@ class LayerList(QListWidget):
         self.multi_clicked.emit(item, int(modifiers.value))
         return True
 
-    def _fold_press(self, event: QMouseEvent) -> bool:
-        """The arrow at the start of a stack row hides or shows that stack's files."""
+    def _row_at(self, event: QMouseEvent) -> tuple[QListWidgetItem, QPoint] | None:
         if event.button() != Qt.MouseButton.LeftButton:
-            return False
+            return None
         modifiers = event.modifiers()
         if modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
-            return False
+            return None
         pos = event.position().toPoint()
         item = self.itemAt(pos)
-        if item is None or item.data(ROLE_LAYER) or not item.data(ROLE_STACK):
+        if item is None:
+            return None
+        return item, pos
+
+    def _eye_press(self, event: QMouseEvent) -> bool:
+        """The eye left of a name shows or hides that stack or file."""
+        found = self._row_at(event)
+        if found is None:
             return False
-        rect = self.visualItemRect(item)
-        option = QStyleOptionViewItem()
-        self.initViewItemOption(option)
-        option.rect = rect
-        text_rect = self.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, self)
-        arrow = self.fontMetrics().horizontalAdvance("▸") + 6
-        if pos.x() > text_rect.left() + arrow:
+        item, pos = found
+        if item.data(ROLE_SHOWN) is None:
+            return False
+        text_rect = _item_text_rect(self, self.visualItemRect(item))
+        if not _eye_rect(text_rect).contains(pos):
+            return False
+        self.eye_clicked.emit(item)
+        return True
+
+    def _fold_press(self, event: QMouseEvent) -> bool:
+        """The chevron before a stack name hides or shows that stack's files."""
+        found = self._row_at(event)
+        if found is None:
+            return False
+        item, pos = found
+        if item.data(ROLE_FOLDED) is None:
+            return False
+        text_rect = _item_text_rect(self, self.visualItemRect(item))
+        if pos.x() >= _name_left(text_rect):
             return False
         self.fold_clicked.emit(item.data(ROLE_STACK))
         return True
@@ -246,6 +354,83 @@ class LayerList(QListWidget):
         return None, None
 
 
+class _InsetSelectionDelegate(QStyledItemDelegate):
+    """Draw the stack wash inside the row so a selected file keeps its padding."""
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:  # noqa: ANN001
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        brush = QBrush(opt.backgroundBrush)
+        opt.backgroundBrush = QBrush()
+        # The style's own selection bar and focus rectangle fill the whole row.
+        opt.state &= ~QStyle.StateFlag.State_Selected
+        opt.state &= ~QStyle.StateFlag.State_HasFocus
+        if brush.style() != Qt.BrushStyle.NoBrush:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            pen = QPen(_SELECTION_LINE)
+            pen.setWidthF(1.0)
+            painter.setPen(pen)
+            painter.setBrush(brush)
+            painter.drawRoundedRect(
+                opt.rect.adjusted(
+                    _SELECTION_INSET_X,
+                    _SELECTION_INSET_Y,
+                    -_SELECTION_INSET_X,
+                    -_SELECTION_INSET_Y,
+                ),
+                4,
+                4,
+            )
+            painter.restore()
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        # The style would draw the raw name on the row's edge. The chevron, eye, and suffix
+        # are drawn below, and the name starts after them.
+        opt.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
+        if widget is None:
+            return
+        text_rect = _item_text_rect(widget, opt.rect)
+        folded = index.data(ROLE_FOLDED)
+        shown = index.data(ROLE_SHOWN)
+        suffix = index.data(ROLE_SUFFIX) or ""
+        name = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        palette = opt.palette
+        ink = palette.color(QPalette.ColorRole.WindowText)
+        muted = palette.color(QPalette.ColorRole.PlaceholderText)
+        if folded is not None:
+            _draw_chevron(
+                painter,
+                QRect(text_rect.left(), text_rect.top(), _CHEVRON, text_rect.height()),
+                bool(folded),
+                muted,
+            )
+        if shown is not None:
+            _draw_eye(painter, _eye_rect(text_rect), muted, closed=shown is False)
+        metrics = QFontMetrics(opt.font)
+        suffix_width = metrics.horizontalAdvance(suffix) + 8 if suffix else 0
+        name_width = max(0, text_rect.right() - _name_left(text_rect) - suffix_width)
+        shown_name = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, name_width)
+        name_rect = QRect(_name_left(text_rect), text_rect.top(), name_width, text_rect.height())
+        painter.setFont(opt.font)
+        painter.setPen(muted if shown is False else ink)
+        painter.drawText(name_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), shown_name)
+        if suffix and suffix_width:
+            suffix_rect = QRect(
+                name_rect.left() + metrics.horizontalAdvance(shown_name) + 8,
+                text_rect.top(),
+                metrics.horizontalAdvance(suffix) + 2,
+                text_rect.height(),
+            )
+            painter.setPen(muted)
+            painter.drawText(
+                suffix_rect,
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                suffix,
+            )
+
+
 class FileExplorer(QWidget):
     add_files_requested = Signal()
     new_stack_requested = Signal()
@@ -255,11 +440,15 @@ class FileExplorer(QWidget):
         self.document = document
         self._refreshing = False
         self._collapsed: set[str] = set()
+        self._shortcut_for: Callable[[str], list[QKeySequence]] | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         title = QLabel("Uploaded files")
-        title.setStyleSheet("font-weight: 600;")
+        # A stylesheet here paints the words black and ignores the theme.
+        heading = title.font()
+        heading.setBold(True)
+        title.setFont(heading)
         layout.addWidget(title)
 
         self.new_stack_button = QPushButton("New stack")
@@ -270,12 +459,11 @@ class FileExplorer(QWidget):
         # A long name keeps its start and its end. The full name is the tooltip.
         self.list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        # The current row uses the same 10% wash. The style's own highlight is a solid bar.
+        self.list.setItemDelegate(_InsetSelectionDelegate(self.list))
+        # Padding insets the name. The delegate paints the wash further out, still inside the row.
         self.list.setStyleSheet(
-            "QListWidget::item:selected, QListWidget::item:selected:!active {"
-            " background-color: rgba(30, 120, 220, 26);"
-            " color: palette(text);"
-            "}"
+            "QListWidget { background: palette(window); color: palette(window-text); }"
+            f"QListWidget::item {{ padding: {_ROW_PAD_Y}px {_ROW_PAD_X}px; }}"
         )
         # The scroll area takes the viewport's right-click, so the menu policy
         # has to sit on the list itself or the click never opens a menu.
@@ -285,11 +473,16 @@ class FileExplorer(QWidget):
         self.list.multi_clicked.connect(self._on_multi_clicked)
         self.list.layer_moved.connect(self._on_layer_moved)
         self.list.fold_clicked.connect(self._toggle_collapsed)
+        self.list.eye_clicked.connect(self._toggle_row_visible)
         layout.addWidget(self.list, 1)
 
         self.document.structure_changed.connect(self.refresh)
         self.document.selection_changed.connect(self._sync_selection)
         self.refresh()
+
+    def set_shortcut_lookup(self, lookup: Callable[[str], list[QKeySequence]]) -> None:
+        """Stack Copy, Paste, and Remove show the same chords as the keys."""
+        self._shortcut_for = lookup
 
     def collapsed_ids(self) -> set[str]:
         return set(self._collapsed)
@@ -314,11 +507,11 @@ class FileExplorer(QWidget):
         self.list.clear()
         for stack in self.document.stacks:
             collapsed = stack.id in self._collapsed
-            mark = "●" if stack.visible else "○"
-            arrow = "▸" if collapsed else "▾"
-            header = QListWidgetItem(f"{arrow} {mark} {shorten_file_name(stack.name)}")
+            header = QListWidgetItem(shorten_file_name(stack.name))
             header.setData(ROLE_STACK, stack.id)
             header.setData(ROLE_LAYER, None)
+            header.setData(ROLE_FOLDED, collapsed)
+            header.setData(ROLE_SHOWN, stack.visible)
             header.setToolTip(stack.name)
             header.setFlags(header.flags() | Qt.ItemFlag.ItemIsSelectable)
             font = header.font()
@@ -328,7 +521,7 @@ class FileExplorer(QWidget):
             if collapsed:
                 continue
             if not stack.layers:
-                empty = QListWidgetItem("    (empty stack)")
+                empty = QListWidgetItem("(empty stack)")
                 empty.setData(ROLE_STACK, stack.id)
                 empty.setData(ROLE_LAYER, None)
                 empty.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -338,6 +531,22 @@ class FileExplorer(QWidget):
         self.list.verticalScrollBar().setValue(scroll)
         self._refreshing = False
         self._sync_selection()
+
+    def _toggle_row_visible(self, item: QListWidgetItem) -> None:
+        stack = self.document.stack_by_id(item.data(ROLE_STACK))
+        if stack is None:
+            return
+        layer_id = item.data(ROLE_LAYER)
+        if layer_id:
+            layer = stack.layer_by_id(layer_id)
+            if layer is None:
+                return
+            self.document.remember()
+            layer.visible = not layer.visible
+        else:
+            self.document.remember()
+            stack.visible = not stack.visible
+        self.document.notify_structure()
 
     def _toggle_collapsed(self, stack_id: str) -> None:
         if stack_id in self._collapsed:
@@ -354,13 +563,15 @@ class FileExplorer(QWidget):
         self.refresh()
 
     def _layer_item(self, stack: BoardStack, layer: FilmLayer) -> QListWidgetItem:
-        mark = "●" if layer.visible else "○"
-        invert = "  inverted" if layer.invert else ""
-        text = f"    {mark} {shorten_file_name(layer.name)}  [{layer.role.value}]{invert}"
-        item = QListWidgetItem(text)
+        suffix = layer.role.value
+        if layer.invert:
+            suffix = f"{suffix}  inverted"
+        item = QListWidgetItem(shorten_file_name(layer.name))
         item.setToolTip(layer.name)
         item.setData(ROLE_STACK, stack.id)
         item.setData(ROLE_LAYER, layer.id)
+        item.setData(ROLE_SHOWN, layer.visible)
+        item.setData(ROLE_SUFFIX, suffix)
         item.setFlags(
             item.flags()
             | Qt.ItemFlag.ItemIsDragEnabled
@@ -431,6 +642,9 @@ class FileExplorer(QWidget):
         count = len(self.document.selected_stacks())
         remove = menu.addAction("Remove stacks" if count > 1 else "Remove stack")
         remove.triggered.connect(self.document.remove_selected_stack)
+        lookup = self._shortcut_for
+        if lookup is not None:
+            remove.setShortcuts(lookup("delete"))
         menu.addSeparator()
         self._clipboard_actions(
             menu,
@@ -438,6 +652,8 @@ class FileExplorer(QWidget):
             paste=self.document.paste_stack,
             duplicate=self.document.duplicate_selected_stack,
             can_paste=self.document.has_stack_clipboard(),
+            copy_keys=None if lookup is None else lookup("copy"),
+            paste_keys=None if lookup is None else lookup("paste"),
         )
 
     def _file_menu(self, menu: QMenu) -> None:
@@ -498,10 +714,24 @@ class FileExplorer(QWidget):
         layer.visible = checked
         self.document.notify_structure()
 
-    def _clipboard_actions(self, menu: QMenu, *, copy, paste, duplicate, can_paste: bool) -> None:  # noqa: ANN001
+    def _clipboard_actions(  # noqa: ANN001
+        self,
+        menu: QMenu,
+        *,
+        copy,
+        paste,
+        duplicate,
+        can_paste: bool,
+        copy_keys: list[QKeySequence] | None = None,
+        paste_keys: list[QKeySequence] | None = None,
+    ) -> None:
         copy_action = menu.addAction("Copy")
+        if copy_keys is not None:
+            copy_action.setShortcuts(copy_keys)
         copy_action.triggered.connect(copy)
         paste_action = menu.addAction("Paste")
+        if paste_keys is not None:
+            paste_action.setShortcuts(paste_keys)
         paste_action.setEnabled(can_paste)
         paste_action.triggered.connect(paste)
         duplicate_action = menu.addAction("Copy and paste")
@@ -514,24 +744,38 @@ class FileExplorer(QWidget):
         target_layer = self.document.selected_layer_id
         chosen: QListWidgetItem | None = None
         header: QListWidgetItem | None = None
+        seen_header: set[str] = set()
         for row in range(self.list.count()):
             item = self.list.item(row)
             stack_id = item.data(ROLE_STACK)
+            layer_id = item.data(ROLE_LAYER)
+            # The empty-stack placeholder has no layer either. Only the first such row is the header.
+            is_header = bool(stack_id) and layer_id is None and stack_id not in seen_header
+            if is_header:
+                seen_header.add(stack_id)
+            if stack_id == target_stack and is_header:
+                header = item
+            if stack_id == target_stack and target_layer and layer_id == target_layer:
+                chosen = item
+            elif stack_id == target_stack and not target_layer and is_header and chosen is None:
+                chosen = item
+            # One file lights that row only. Another stack in the group lights its header,
+            # not every file under it.
+            show = False
             if stack_id in chosen_ids:
+                if stack_id == target_stack and target_layer:
+                    show = layer_id == target_layer
+                elif is_header:
+                    show = True
+            if show:
                 item.setBackground(_GROUP_BACKGROUND)
             else:
                 item.setData(Qt.ItemDataRole.BackgroundRole, None)
-            if stack_id != target_stack:
-                continue
-            if item.data(ROLE_LAYER) is None and header is None:
-                header = item
-            if target_layer and item.data(ROLE_LAYER) == target_layer:
-                chosen = item
-            elif target_layer is None and item.data(ROLE_LAYER) is None and chosen is None:
-                chosen = item
         # A folded stack has no file row, so the header stands in for the selection.
         if chosen is None:
             chosen = header
+            if header is not None and target_stack in chosen_ids:
+                header.setBackground(_GROUP_BACKGROUND)
         if chosen is not None:
             self.list.setCurrentItem(chosen)
         elif not chosen_ids:

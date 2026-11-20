@@ -372,7 +372,8 @@ def test_save_pdf_and_print_live_in_the_file_menu(qapp) -> None:
     window = MainWindow()
     window._new_sheet()
     menus = {action.text(): action.menu() for action in window.menuBar().actions()}
-    assert list(menus) == ["File"]
+    assert list(menus) == ["File", "Settings"]
+    assert menus["Settings"] is None
     file_menu = menus["File"]
     file_labels = [action.text() for action in file_menu.actions() if not action.isSeparator()]
     export = next(action for action in file_menu.actions() if action.text() == "Export")
@@ -383,9 +384,8 @@ def test_save_pdf_and_print_live_in_the_file_menu(qapp) -> None:
     assert print_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Print)
     close_action = next(action for action in file_menu.actions() if action.text() == "Close")
     assert close_action.shortcut() == QKeySequence("Ctrl+W")
-    bound = {QKeySequence(item).toString() for item in close_action.shortcuts()}
-    for binding in QKeySequence.keyBindings(QKeySequence.StandardKey.Close):
-        assert binding.toString() in bound
+    bound = {item.toString() for item in close_action.shortcuts()}
+    assert bound == {"Ctrl+W", "Ctrl+F4"}
     toolbar = window.findChild(QToolBar, "Main")
     assert toolbar is not None
     labels = [action.text() for action in toolbar.actions()]
