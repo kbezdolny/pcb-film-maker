@@ -33,7 +33,7 @@ from pcb_film.render import (
     stack_page_polygon,
     stack_page_transform,
 )
-from pcb_film.rotate import outside_corner, pointer_sweep, rotation_delta
+from pcb_film.rotate import group_center, orbit_point, outside_corner, pointer_sweep, rotation_delta
 from pcb_film.rulers import RULER_PX, format_tick, is_major, minor_step
 from pcb_film.stack import BoardStack
 
@@ -154,7 +154,7 @@ class PaperCanvas(QWidget):
         self._rotate_start_mm = QPointF()
         self._rotate_last_mm = QPointF()
         self._rotate_sweep = 0.0
-        self._rotate_starts: dict[str, float] = {}
+        self._rotate_starts: dict[str, tuple[float, float, float]] = {}
         self._press_stack: BoardStack | None = None
         # A click on one of several selected stacks selects only that one,
         # unless the pointer actually moves, in which case the group moves.
@@ -630,16 +630,17 @@ class PaperCanvas(QWidget):
         return best
 
     def _arm_rotate(self, stack: BoardStack, corner: int, mm: QPointF, pos: QPoint) -> None:
-        width, height = stack.size_mm()
+        selected = self.document.selected_stacks()
         self._rotate_armed = True
         self._rotate_noted = False
         self._rotate_stack_id = stack.id
         self._rotate_corner = corner
-        self._rotate_center = QPointF(stack.x_mm + width / 2.0, stack.y_mm + height / 2.0)
+        # One pivot for the whole selection. A single board's box center is its own center.
+        self._rotate_center = group_center(tuple(stack_page_polygon(item) for item in selected))
         self._rotate_start_mm = QPointF(mm)
         self._rotate_last_mm = QPointF(mm)
         self._rotate_sweep = 0.0
-        self._rotate_starts = {item.id: item.rotation_deg for item in self.document.selected_stacks()}
+        self._rotate_starts = {item.id: (item.x_mm, item.y_mm, item.rotation_deg) for item in selected}
         self._drag_origin = pos
         self._drag_armed = False
         self.setCursor(_rotate_cursor())
@@ -659,14 +660,24 @@ class PaperCanvas(QWidget):
             self._rotate_sweep = 0.0
         self._rotate_sweep += pointer_sweep(self._rotate_center, self._rotate_last_mm, current)
         self._rotate_last_mm = current
-        grabbed = self._rotate_starts.get(self._rotate_stack_id or "", 0.0)
+        grabbed = self._rotate_starts.get(self._rotate_stack_id or "")
+        grabbed_rotation = 0.0 if grabbed is None else grabbed[2]
         shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        delta = rotation_delta(grabbed, self._rotate_sweep, snap=shift)
+        delta = rotation_delta(grabbed_rotation, self._rotate_sweep, snap=shift)
         for stack in self.document.stacks:
             start = self._rotate_starts.get(stack.id)
             if start is None:
                 continue
-            stack.rotation_deg = start + delta
+            x0, y0, rotation0 = start
+            width, height = stack.size_mm()
+            center = orbit_point(
+                QPointF(x0 + width / 2.0, y0 + height / 2.0),
+                self._rotate_center,
+                delta,
+            )
+            stack.x_mm = center.x() - width / 2.0
+            stack.y_mm = center.y() - height / 2.0
+            stack.rotation_deg = rotation0 + delta
         self.document.notify_changed()
 
     def _arc_corner(self) -> QPointF | None:

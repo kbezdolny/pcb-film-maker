@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QPolygonF
+from PySide6.QtGui import QPolygonF, QTransform
 
 # A drag past a half turn keeps the direction it has been going.
 _SWEEP_LIMIT = 180.0
@@ -48,13 +49,42 @@ def rotation_delta(start_rotation: float, sweep: float, *, snap: bool, step: flo
     """How far ``start_rotation`` moves after ``sweep``.
 
     With snap, the grabbed stack lands on a multiple of ``step``. The returned
-    delta is what every other selected stack receives, so those stacks do not
-    snap on their own.
+    delta is the turn of the whole selection about the shared center, so the
+    other stacks do not snap on their own.
     """
     angle = start_rotation + sweep
     if snap:
         angle = snap_degrees(angle, step)
     return angle - start_rotation
+
+
+def group_center(polygons: Sequence[QPolygonF]) -> QPointF:
+    """The middle of the boards, from the box around their placed outlines."""
+    left = top = math.inf
+    right = bottom = -math.inf
+    for polygon in polygons:
+        rect = polygon.boundingRect()
+        if rect.isEmpty():
+            continue
+        left = min(left, rect.left())
+        top = min(top, rect.top())
+        right = max(right, rect.right())
+        bottom = max(bottom, rect.bottom())
+    if left is math.inf:
+        return QPointF()
+    return QPointF((left + right) / 2.0, (top + bottom) / 2.0)
+
+
+def orbit_point(point: QPointF, center: QPointF, degrees: float) -> QPointF:
+    """``point`` turned about ``center`` by ``degrees``, clockwise on the page.
+
+    The same direction as ``QTransform.rotate``, which is how a stack turns.
+    """
+    transform = QTransform()
+    transform.translate(center.x(), center.y())
+    transform.rotate(degrees)
+    transform.translate(-center.x(), -center.y())
+    return transform.map(point)
 
 
 def outside_corner(polygon: QPolygonF, point: QPointF, slop_mm: float) -> tuple[int, float] | None:
