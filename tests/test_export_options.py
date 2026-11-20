@@ -232,9 +232,12 @@ def test_dialog_follows_the_format_and_the_split(qapp, fixture_dir: Path) -> Non
     assert dialog.settings().per_stack is True
     assert dialog.settings().whole_paper is False
     assert not dialog._whole.isEnabled()
+    assert dialog._file.isHidden()
     assert dialog._file.text() == "amp_Power.svg"
 
     dialog._per_stack.setChecked(False)
+    assert not dialog._file.isHidden()
+    assert dialog._whole.isEnabled()
     assert dialog.settings().whole_paper is False
     dialog._format.setCurrentIndex(dialog._format.findData("pdf"))
     assert dialog.settings().whole_paper is True

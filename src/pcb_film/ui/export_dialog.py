@@ -105,6 +105,7 @@ class ExportDialog(QDialog):
         self._file = QLabel()
 
         form = QFormLayout()
+        self._form = form
         form.addRow("Format", self._format)
         form.addRow("", self._whole)
         form.addRow("", self._per_stack)
@@ -183,6 +184,8 @@ class ExportDialog(QDialog):
         # A split is always the drawing. Whole paper cannot be turned on beside it.
         self._whole.setChecked(False if settings.per_stack else settings.whole_paper)
         self._whole.setEnabled(not settings.per_stack)
+        # Each file's name is under the preview, so the sample File row is redundant.
+        self._form.setRowVisible(self._file, not settings.per_stack)
         self._dpi.setEnabled(settings.kind in ("png", "jpeg"))
         self._format.blockSignals(False)
         self._per_stack.blockSignals(False)
