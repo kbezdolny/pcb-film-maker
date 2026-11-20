@@ -41,7 +41,7 @@ ROLE_STACK = Qt.ItemDataRole.UserRole
 ROLE_LAYER = Qt.ItemDataRole.UserRole + 1
 # True on a folded stack header, False on an open one. File rows leave it unset.
 ROLE_FOLDED = Qt.ItemDataRole.UserRole + 2
-# False when the row is hidden and shows an eye. Unset on the empty-stack placeholder.
+# True when the row is shown, False when it is hidden. Unset on the empty-stack placeholder.
 ROLE_SHOWN = Qt.ItemDataRole.UserRole + 3
 # The quiet text after a file name: its role, and "inverted" when that file is flipped.
 ROLE_SUFFIX = Qt.ItemDataRole.UserRole + 4
@@ -84,17 +84,19 @@ def _item_text_rect(view: QListWidget, item_rect: QRect) -> QRect:
     view.initViewItemOption(option)
     option.rect = item_rect
     text = view.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, view)
-    # A long name lays the row out past the viewport. The eye has to stay on screen.
+    # A long name lays the row out past the viewport. Keep the drawn part on screen.
     visible = view.viewport().rect().adjusted(0, 0, -_ROW_PAD_X, 0)
     return text.intersected(visible)
 
 
-def _name_left(text_rect: QRect) -> int:
-    return text_rect.left() + _CHEVRON + _CHEVRON_GAP
-
-
 def _eye_rect(text_rect: QRect) -> QRect:
-    return QRect(text_rect.right() - _EYE + 1, text_rect.top(), _EYE, text_rect.height())
+    """The eye sits just left of the name, after the chevron column."""
+    left = text_rect.left() + _CHEVRON + _CHEVRON_GAP
+    return QRect(left, text_rect.top(), _EYE, text_rect.height())
+
+
+def _name_left(text_rect: QRect) -> int:
+    return _eye_rect(text_rect).right() + 1 + _CHEVRON_GAP
 
 
 def _draw_chevron(painter: QPainter, rect: QRect, folded: bool, color: QColor) -> None:
@@ -124,11 +126,12 @@ def _draw_chevron(painter: QPainter, rect: QRect, folded: bool, color: QColor) -
     painter.restore()
 
 
-def _draw_eye(painter: QPainter, rect: QRect, color: QColor) -> None:
+def _draw_eye(painter: QPainter, rect: QRect, color: QColor, *, closed: bool) -> None:
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     pen = QPen(color)
     pen.setWidthF(1.2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     painter.setPen(pen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     center_x = float(rect.center().x())
@@ -136,6 +139,9 @@ def _draw_eye(painter: QPainter, rect: QRect, color: QColor) -> None:
     painter.drawEllipse(QPointF(center_x, center_y), 6.0, 3.5)
     painter.setBrush(color)
     painter.drawEllipse(QPointF(center_x, center_y), 1.6, 1.6)
+    if closed:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawLine(QPointF(center_x - 7, center_y - 5), QPointF(center_x + 7, center_y + 5))
     painter.restore()
 
 
@@ -234,12 +240,12 @@ class LayerList(QListWidget):
         return item, pos
 
     def _eye_press(self, event: QMouseEvent) -> bool:
-        """The eye at the end of a hidden row shows that stack or file again."""
+        """The eye left of a name shows or hides that stack or file."""
         found = self._row_at(event)
         if found is None:
             return False
         item, pos = found
-        if item.data(ROLE_SHOWN) is not False:
+        if item.data(ROLE_SHOWN) is None:
             return False
         text_rect = _item_text_rect(self, self.visualItemRect(item))
         if not _eye_rect(text_rect).contains(pos):
@@ -379,8 +385,8 @@ class _InsetSelectionDelegate(QStyledItemDelegate):
             painter.restore()
         widget = opt.widget
         style = widget.style() if widget is not None else QApplication.style()
-        # The style would draw the raw name on the row's edge. The chevron, suffix, and eye
-        # are drawn below, and the name starts after the chevron column.
+        # The style would draw the raw name on the row's edge. The chevron, eye, and suffix
+        # are drawn below, and the name starts after them.
         opt.text = ""
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
         if widget is None:
@@ -400,12 +406,11 @@ class _InsetSelectionDelegate(QStyledItemDelegate):
                 bool(folded),
                 muted,
             )
-        if shown is False:
-            _draw_eye(painter, _eye_rect(text_rect), muted)
+        if shown is not None:
+            _draw_eye(painter, _eye_rect(text_rect), muted, closed=shown is False)
         metrics = QFontMetrics(opt.font)
-        tail = _EYE if shown is False else 0
         suffix_width = metrics.horizontalAdvance(suffix) + 8 if suffix else 0
-        name_width = max(0, text_rect.right() - _name_left(text_rect) - tail - suffix_width)
+        name_width = max(0, text_rect.right() - _name_left(text_rect) - suffix_width)
         shown_name = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, name_width)
         name_rect = QRect(_name_left(text_rect), text_rect.top(), name_width, text_rect.height())
         painter.setFont(opt.font)

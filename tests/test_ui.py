@@ -844,19 +844,21 @@ def test_file_rows_name_the_file_and_an_eye_shows_a_hidden_one(qapp, fixture_dir
     assert file_row.text() == shorten_file_name(stack.layers[0].name)
     assert file_row.data(ROLE_SUFFIX) == "F.Cu"
     assert file_row.data(ROLE_SHOWN) is True
-
-    stack.layers[0].visible = False
-    window.document.notify_structure()
-    qapp.processEvents()
-    file_row = _file_row(window, stack.layers[0].id)
-    assert file_row.data(ROLE_SHOWN) is False
     listing = window.explorer.list
+    rect = listing.visualItemRect(file_row)
+    # The eye is the column just left of the name, after the chevron gutter.
+    eye = QPoint(rect.left() + 40, rect.center().y())
+    QTest.mouseClick(listing.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, eye)
+    qapp.processEvents()
+    assert stack.layers[0].visible is False
+
+    file_row = _file_row(window, stack.layers[0].id)
     rect = listing.visualItemRect(file_row)
     QTest.mouseClick(
         listing.viewport(),
         Qt.MouseButton.LeftButton,
         Qt.KeyboardModifier.NoModifier,
-        QPoint(listing.viewport().width() - 20, rect.center().y()),
+        QPoint(rect.left() + 40, rect.center().y()),
     )
     qapp.processEvents()
     assert stack.layers[0].visible is True
