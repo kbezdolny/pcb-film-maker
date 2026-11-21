@@ -38,8 +38,6 @@ from pcb_film.export_plan import (
 from pcb_film.ui.export_preview import ExportPreview, FilmHandle
 
 _KIND_LABELS = {"pdf": "PDF", "png": "PNG", "jpeg": "JPEG", "svg": "SVG"}
-# The skipped boards are the one row that changes what the file will contain.
-_OUTSIDE_INK = "color: #8a4b08; font-weight: 600;"
 _OUTSIDE_VALUE = (
     "color: #8a4b08; font-weight: 600; background: #fff3d6;"
     " border: 1px solid #e2c48a; border-radius: 3px; padding: 2px 6px;"
@@ -165,9 +163,6 @@ class ExportDialog(QDialog):
         for dpi in DPI_CHOICES:
             self._dpi.addItem(str(dpi), dpi)
         self._stacks = QLabel(stacks_label(self._plan, had_selection=self._had_selection))
-        self._outside = OutsideNameList([stack.name for stack in self._plan.outside])
-        self._outside_caption = QLabel("Outside the paper")
-        self._outside_caption.setStyleSheet(_OUTSIDE_INK)
         self._file = QLabel()
 
         form = QFormLayout()
@@ -177,8 +172,6 @@ class ExportDialog(QDialog):
         form.addRow("", self._per_stack)
         form.addRow("DPI", self._dpi)
         form.addRow("Stacks", self._stacks)
-        if self._plan.outside:
-            form.addRow(self._outside_caption, self._outside)
         form.addRow("File", self._file)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
