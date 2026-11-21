@@ -9,7 +9,7 @@ import pytest
 from PySide6.QtCore import QSettings, QTimer, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
+from PySide6.QtWidgets import QComboBox, QGroupBox, QLabel, QListWidget, QPushButton, QScrollArea
 
 from pcb_film.recent import RecentEntry
 from pcb_film.ui.file_explorer import ROLE_LAYER
@@ -268,6 +268,7 @@ def test_a_taken_chord_is_refused_and_the_row_names_the_owner(qapp) -> None:
     window = MainWindow()
     dialog = SettingsDialog(window._preferences.snapshot(), lambda *_args: None, window)
     dialog.show()
+    dialog.show_section("Hotkeys")
     qapp.processEvents()
     table = dialog._table
     rect = table.visualItemRect(table.item(0, 1))
@@ -286,6 +287,7 @@ def test_backspace_clears_one_slot(qapp) -> None:
     window = MainWindow()
     dialog = SettingsDialog(window._preferences.snapshot(), lambda *_args: None, window)
     dialog.show()
+    dialog.show_section("Hotkeys")
     qapp.processEvents()
     table = dialog._table
     row = next(index for index in range(table.rowCount()) if table.item(index, 0).text() == "Delete")
@@ -318,6 +320,35 @@ def test_stack_menu_shows_the_stack_chords_and_the_file_menu_does_not(qapp, fixt
     assert file_remove.shortcuts() == []
     assert file_copy.shortcuts() == []
     window.close()
+
+
+def test_settings_sections_keep_their_lists_open(qapp) -> None:
+    dialog = SettingsDialog(Preferences.factory().snapshot(), lambda *_args: None)
+    dialog.show()
+    qapp.processEvents()
+    sections = dialog.findChild(QListWidget, "SettingsSections")
+    assert [sections.item(row).text() for row in range(sections.count())] == [
+        "Appearance",
+        "Sheet",
+        "Hotkeys",
+    ]
+    assert dialog.findChild(QPushButton, "theme-dark").isVisible()
+    assert not dialog._table.isVisible()
+
+    dialog.show_section("Sheet")
+    qapp.processEvents()
+    assert [box.title() for box in dialog.findChildren(QGroupBox)] == ["Measurement", "Paper"]
+    assert dialog.findChild(QComboBox, "SettingsUnit").isVisible()
+    paper = dialog.findChild(QScrollArea, "PaperList")
+    assert paper.isVisible()
+    assert paper.height() > 160
+    assert paper.maximumHeight() > paper.minimumHeight()
+
+    dialog.show_section("Hotkeys")
+    qapp.processEvents()
+    assert dialog._table.isVisible()
+    assert dialog._table.viewport().height() > dialog._table.rowHeight(0) * 6
+    dialog.close()
 
 
 def test_paper_presets_reload_and_a_reserved_name_is_dropped(tmp_path: Path) -> None:

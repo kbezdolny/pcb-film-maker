@@ -1,4 +1,4 @@
-"""The Settings dialog: theme, the margin around the sheet, units, nudge, and hotkeys."""
+"""The Settings dialog: one section at a time, each one able to scroll."""
 
 from __future__ import annotations
 
@@ -15,14 +15,17 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
     QPushButton,
     QScrollArea,
     QApplication,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -114,12 +117,32 @@ class SettingsDialog(QDialog):
         self._preset_fields: dict[str, tuple[QLineEdit, QDoubleSpinBox, QDoubleSpinBox]] = {}
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(10)
-        root.addWidget(self._appearance())
-        root.addWidget(self._measurement())
-        root.addWidget(self._paper())
-        root.addWidget(self._hotkeys(), 1)
+        root.setContentsMargins(0, 0, 0, 12)
+        root.setSpacing(0)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self._sections = QListWidget()
+        self._sections.setObjectName("SettingsSections")
+        self._sections.setFixedWidth(168)
+        self._sections.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._sections.setFrameShape(QFrame.Shape.NoFrame)
+        self._sections.setStyleSheet(
+            "QListWidget { background: palette(window); border: none;"
+            " border-right: 1px solid palette(mid); outline: none; padding: 6px 0; }"
+            "QListWidget::item { padding: 8px 16px; }"
+            "QListWidget::item:selected { background: palette(highlight); color: palette(highlighted-text); }"
+        )
+        self._stack = QStackedWidget()
+        self._add_section("Appearance", self._appearance(), scroll=True)
+        self._add_section("Sheet", self._sheet(), scroll=False)
+        self._add_section("Hotkeys", self._hotkeys(), scroll=False)
+        self._sections.currentRowChanged.connect(self._stack.setCurrentIndex)
+        self._sections.setCurrentRow(0)
+        body.addWidget(self._sections)
+        body.addWidget(self._stack, 1)
+        root.addLayout(body, 1)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -128,15 +151,50 @@ class SettingsDialog(QDialog):
         restore.clicked.connect(self._restore_defaults)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
-        self.resize(640, 720)
+        button_row = QHBoxLayout()
+        button_row.setContentsMargins(12, 10, 12, 0)
+        button_row.addWidget(buttons)
+        root.addLayout(button_row)
+        self.resize(760, 540)
+        self.setMinimumSize(640, 420)
+
+    def show_section(self, title: str) -> None:
+        """Bring one side entry forward. A failed OK uses this so the note is on screen."""
+        for row in range(self._sections.count()):
+            if self._sections.item(row).text() == title:
+                self._sections.setCurrentRow(row)
+                return
+
+    def _add_section(self, title: str, page: QWidget, *, scroll: bool) -> None:
+        self._sections.addItem(title)
+        if not scroll:
+            self._stack.addWidget(page)
+            return
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(page)
+        self._stack.addWidget(area)
+
+    def _page(self, title: str) -> tuple[QWidget, QVBoxLayout]:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(10)
+        heading = QLabel(title)
+        font = heading.font()
+        font.setBold(True)
+        font.setPointSize(font.pointSize() + 1)
+        heading.setFont(font)
+        layout.addWidget(heading)
+        return page, layout
 
     def listening(self) -> bool:
         return self._listening is not None
 
-    def _appearance(self) -> QGroupBox:
-        box = QGroupBox("Appearance")
-        layout = QVBoxLayout(box)
+    def _appearance(self) -> QWidget:
+        page, layout = self._page("Appearance")
         theme_row = QHBoxLayout()
         theme_row.setSpacing(8)
         theme_row.addWidget(QLabel("Theme"))
@@ -183,11 +241,13 @@ class SettingsDialog(QDialog):
         row.addWidget(reset)
         row.addStretch(1)
         layout.addLayout(row)
-        return box
+        layout.addStretch(1)
+        return page
 
-    def _measurement(self) -> QGroupBox:
-        box = QGroupBox("Measurement")
-        form = QFormLayout(box)
+    def _sheet(self) -> QWidget:
+        page, layout = self._page("Sheet")
+        measurement, measurement_layout = self._group("Measurement")
+        form = QFormLayout()
         self._unit = QComboBox()
         self._unit.setObjectName("SettingsUnit")
         self._unit.addItems(["mm", "in"])
@@ -198,28 +258,37 @@ class SettingsDialog(QDialog):
         self._fine = self._nudge_spin("NudgeFine", self.draft.nudge_fine_mm)
         form.addRow("Arrow", self._coarse)
         form.addRow("Shift+arrow", self._fine)
-        return box
+        measurement_layout.addLayout(form)
+        layout.addWidget(measurement)
 
-    def _paper(self) -> QGroupBox:
-        box = QGroupBox("Paper")
-        layout = QVBoxLayout(box)
+        paper, paper_layout = self._group("Paper")
         self._paper_rows = QVBoxLayout()
         host = QWidget()
         host.setLayout(self._paper_rows)
         scroll = QScrollArea()
+        scroll.setObjectName("PaperList")
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(host)
-        scroll.setFixedHeight(160)
-        layout.addWidget(scroll)
+        scroll.setMinimumHeight(160)
+        paper_layout.addWidget(scroll, 1)
         add = QPushButton("Add")
         add.setObjectName("PaperAdd")
         add.clicked.connect(self._add_preset)
-        layout.addWidget(add)
+        paper_layout.addWidget(add)
         self._paper_note = QLabel()
         self._paper_note.setWordWrap(True)
-        layout.addWidget(self._paper_note)
+        paper_layout.addWidget(self._paper_note)
+        layout.addWidget(paper, 1)
         self._rebuild_presets()
-        return box
+        return page
+
+    def _group(self, title: str) -> tuple[QGroupBox, QVBoxLayout]:
+        box = QGroupBox(title)
+        layout = QVBoxLayout(box)
+        layout.setSpacing(8)
+        return box, layout
 
     def _rebuild_presets(self) -> None:
         while self._paper_rows.count():
@@ -339,9 +408,8 @@ class SettingsDialog(QDialog):
         spin.setValue(value)
         return spin
 
-    def _hotkeys(self) -> QGroupBox:
-        box = QGroupBox("Hotkeys")
-        layout = QVBoxLayout(box)
+    def _hotkeys(self) -> QWidget:
+        page, layout = self._page("Hotkeys")
         self._table = _ShortcutTable(self)
         self._table.setObjectName("ShortcutTable")
         self._table.setHorizontalHeaderLabels(["Command", "Shortcut", "Alternate"])
@@ -353,6 +421,7 @@ class SettingsDialog(QDialog):
         self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self._table.cellClicked.connect(self._cell_clicked)
+        self._table.setMinimumHeight(240)
         self._fill_table()
         layout.addWidget(self._table, 1)
         reset_row = QHBoxLayout()
@@ -363,7 +432,7 @@ class SettingsDialog(QDialog):
         reset.clicked.connect(self._reset_shortcuts)
         reset_row.addWidget(reset)
         layout.addLayout(reset_row)
-        return box
+        return page
 
     def _fill_table(self) -> None:
         self.abandon_listen()
@@ -503,6 +572,7 @@ class SettingsDialog(QDialog):
             error = preset_name_error(preset.name, [item.name for item in self._presets], ignore=preset.name)
             if error is not None:
                 self._paper_note.setText(error)
+                self.show_section("Sheet")
                 return
         self.draft.paper_presets = tuple(
             PaperPreset(preset.id, preset.name, preset.width_mm, preset.height_mm) for preset in self._presets
