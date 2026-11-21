@@ -180,8 +180,6 @@ def test_array_command_follows_the_selection(qapp, fixture_dir: Path) -> None:
     assert [action.text() for action in window.menuBar().actions()] == [
         "File",
         "Tools",
-        "Export",
-        "Print",
         "Settings",
     ]
     assert not window._array_action.isEnabled()
