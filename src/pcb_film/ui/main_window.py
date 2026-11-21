@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
@@ -59,7 +60,7 @@ from pcb_film.export_plan import (
     sample_export_name,
 )
 from pcb_film.ui.array_dialog import ArrayDialog
-from pcb_film.ui.export_dialog import ExportDialog
+from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
 from pcb_film.gerber_load import GerberLoadError
 from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
 from pcb_film.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
@@ -952,20 +953,25 @@ class MainWindow(QMainWindow):
 
     def _confirm_outside(self, plan: ExportPlan) -> bool:
         """Warn about stacks left off the sheet. False means write nothing."""
-        names = "\n".join(stack.name for stack in plan.outside)
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
+        box = QDialog(self)
         box.setWindowTitle("Export")
-        box.setText("These stacks are outside the paper and will be skipped.")
+        layout = QVBoxLayout(box)
+        layout.addWidget(QLabel("These stacks are outside the paper and will be skipped."))
+        layout.addWidget(OutsideNameList([stack.name for stack in plan.outside]))
         if not plan.written:
-            box.setInformativeText(f"{names}\n\nNothing will be exported.")
+            layout.addWidget(QLabel("Nothing will be exported."))
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+            buttons.accepted.connect(box.accept)
+            layout.addWidget(buttons)
             box.exec()
             return False
-        box.setInformativeText(names)
-        continue_button = box.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-        return box.clickedButton() is continue_button
+        buttons = QDialogButtonBox()
+        buttons.addButton("Continue", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(box.accept)
+        buttons.rejected.connect(box.reject)
+        layout.addWidget(buttons)
+        return box.exec() == QDialog.DialogCode.Accepted
 
     def _choose_export_paths(self, token: str, settings: ExportSettings, plan: ExportPlan) -> list[Path]:
         extension = EXPORT_EXTENSIONS[settings.kind]

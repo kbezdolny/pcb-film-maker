@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QImageReader
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QFileDialog
 
 from pcb_film.document import FilmDocument
@@ -260,7 +261,7 @@ def test_outside_stacks_are_highlighted(qapp, fixture_dir: Path) -> None:
     board.y_mm = 5.0
     document.select(None)
     dialog = ExportDialog(document, "amp", ExportSettings())
-    assert "Hung" in dialog._outside.text()
+    assert dialog._outside.names() == ["Hung"]
     assert "font-weight: 600" in dialog._outside_caption.styleSheet()
     assert "background" in dialog._outside.styleSheet()
     dialog.close()
@@ -385,7 +386,6 @@ def test_whole_paper_preview_outlines_a_board_off_the_sheet(qapp, fixture_dir: P
 
 
 def test_dialog_pager_steps_through_stack_files(qapp, fixture_dir: Path) -> None:
-    del qapp
     document = FilmDocument()
     _place_pair(document, fixture_dir)
     dialog = ExportDialog(document, "amp", ExportSettings())
@@ -395,17 +395,52 @@ def test_dialog_pager_steps_through_stack_files(qapp, fixture_dir: Path) -> None
     assert dialog._prev.focusPolicy() == Qt.FocusPolicy.NoFocus
     dialog._per_stack.setChecked(True)
     assert not dialog._pager.isHidden()
-    assert dialog._page.text() == "1 / 2"
+    assert not dialog._slider.isHidden()
+    assert dialog._page.value() == 1
+    assert dialog._page_count.text() == "/ 2"
+    assert dialog._slider.value() == 0
+    assert dialog._page.keyboardTracking() is False
     assert dialog._page_file.text() == "amp_First.pdf"
     assert not dialog._prev.isEnabled()
     assert dialog._next.isEnabled()
     dialog._next.click()
-    assert dialog._page.text() == "2 / 2"
+    assert dialog._page.value() == 2
+    assert dialog._slider.value() == 1
     assert dialog._page_file.text() == "amp_Second.pdf"
     assert not dialog._next.isEnabled()
-    dialog._prev.click()
-    assert dialog._page.text() == "1 / 2"
+    dialog._slider.setValue(0)
+    assert dialog._page.value() == 1
+    assert dialog._page_file.text() == "amp_First.pdf"
+    dialog.show()
+    qapp.processEvents()
+    edit = dialog._page.lineEdit()
+    assert edit is not None
+    edit.setFocus()
+    edit.setText("2")
+    qapp.processEvents()
+    assert dialog._page.value() == 1
+    QTest.keyClick(edit, Qt.Key.Key_Return)
+    qapp.processEvents()
+    assert dialog._page.value() == 2
     assert dialog._file.text() == "amp_First.pdf"
+    dialog.close()
+
+
+def test_outside_list_scrolls_past_six_names(qapp, fixture_dir: Path) -> None:
+    document = FilmDocument()
+    document.page.set_custom(40.0, 40.0)
+    for index in range(7):
+        board = _board(document, fixture_dir, f"Board-{index}-with-a-very-long-stack-name")
+        board.x_mm = 80.0
+        board.y_mm = 5.0
+    document.select(None)
+    dialog = ExportDialog(document, "amp", ExportSettings())
+    dialog.show()
+    qapp.processEvents()
+    assert dialog._outside.names()[0].startswith("Board-0")
+    assert dialog._outside.count() == 7
+    assert dialog._outside.verticalScrollBar().maximum() > 0
+    assert dialog._outside.item(0).toolTip() == dialog._outside.names()[0]
     dialog.close()
 
 

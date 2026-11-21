@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -11,7 +13,11 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
+    QSlider,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -38,6 +44,57 @@ _OUTSIDE_VALUE = (
     "color: #8a4b08; font-weight: 600; background: #fff3d6;"
     " border: 1px solid #e2c48a; border-radius: 3px; padding: 2px 6px;"
 )
+# A long outside list scrolls inside this many rows. Further names do not stretch the dialog.
+_OUTSIDE_ROWS = 6
+
+
+class OutsideNameList(QListWidget):
+    """The stacks an export will skip. Six rows tall, one stack per row."""
+
+    def __init__(self, names: list[str], parent=None) -> None:
+        super().__init__(parent)
+        self._names = list(names)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setStyleSheet(_OUTSIDE_VALUE)
+        for name in self._names:
+            item = QListWidgetItem(name)
+            item.setToolTip(name)
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            self.addItem(item)
+        self.setFixedHeight(self._viewport_height())
+
+    def names(self) -> list[str]:
+        return list(self._names)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._elide()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._elide()
+
+    def _viewport_height(self) -> int:
+        rows = min(max(self.count(), 1), _OUTSIDE_ROWS)
+        sample = self.sizeHintForRow(0)
+        if sample <= 0:
+            sample = self.fontMetrics().height() + 8
+        return sample * rows + self.frameWidth() * 2
+
+    def _elide(self) -> None:
+        width = self.viewport().width() - 8
+        if width <= 0:
+            return
+        metrics = QFontMetrics(self.font())
+        for row, name in enumerate(self._names):
+            item = self.item(row)
+            if item is None:
+                continue
+            item.setText(metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, max(width, 1)))
+            item.setToolTip(name)
 
 
 class ExportDialog(QDialog):
@@ -61,12 +118,21 @@ class ExportDialog(QDialog):
         self._had_selection = bool(document.selected_stack_ids)
         self._settings = settings
         self._page_index = 0
+        self._paging = False
 
         self._preview = ExportPreview(self._film)
         self._prev = self._pager_button("‹", "Previous file")
-        self._page = QLabel("1 / 1")
+        self._page = QSpinBox()
+        self._page.setRange(1, 1)
+        self._page.setKeyboardTracking(False)
         self._page.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._page_count = QLabel("/ 1")
+        self._page_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._next = self._pager_button("›", "Next file")
+        self._slider = QSlider(Qt.Orientation.Horizontal)
+        self._slider.setRange(0, 0)
+        self._slider.setSingleStep(1)
+        self._slider.setPageStep(1)
         self._page_file = QLabel()
         self._page_file.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._page_file.setWordWrap(True)
@@ -76,12 +142,14 @@ class ExportDialog(QDialog):
         pager_row.addStretch(1)
         pager_row.addWidget(self._prev)
         pager_row.addWidget(self._page)
+        pager_row.addWidget(self._page_count)
         pager_row.addWidget(self._next)
         pager_row.addStretch(1)
         self._pager = QWidget()
         pager_box = QVBoxLayout(self._pager)
         pager_box.setContentsMargins(0, 0, 0, 0)
         pager_box.addLayout(pager_row)
+        pager_box.addWidget(self._slider)
         pager_box.addWidget(self._page_file)
 
         preview_col = QVBoxLayout()
@@ -97,9 +165,7 @@ class ExportDialog(QDialog):
         for dpi in DPI_CHOICES:
             self._dpi.addItem(str(dpi), dpi)
         self._stacks = QLabel(stacks_label(self._plan, had_selection=self._had_selection))
-        self._outside = QLabel("\n".join(stack.name for stack in self._plan.outside))
-        self._outside.setWordWrap(True)
-        self._outside.setStyleSheet(_OUTSIDE_VALUE)
+        self._outside = OutsideNameList([stack.name for stack in self._plan.outside])
         self._outside_caption = QLabel("Outside the paper")
         self._outside_caption.setStyleSheet(_OUTSIDE_INK)
         self._file = QLabel()
@@ -140,6 +206,8 @@ class ExportDialog(QDialog):
         self._dpi.currentIndexChanged.connect(self._dpi_changed)
         self._prev.clicked.connect(self._previous_page)
         self._next.clicked.connect(self._next_page)
+        self._page.valueChanged.connect(self._page_edited)
+        self._slider.valueChanged.connect(self._slider_moved)
         self._refresh_file()
 
     def _pager_button(self, label: str, tip: str) -> QPushButton:
@@ -223,6 +291,18 @@ class ExportDialog(QDialog):
         self._page_index += delta
         self._refresh_preview()
 
+    def _page_edited(self, number: int) -> None:
+        if self._paging:
+            return
+        self._page_index = number - 1
+        self._refresh_preview()
+
+    def _slider_moved(self, index: int) -> None:
+        if self._paging:
+            return
+        self._page_index = index
+        self._refresh_preview()
+
     def _refresh_file(self) -> None:
         self._file.setText(
             sample_export_name(
@@ -241,7 +321,14 @@ class ExportDialog(QDialog):
         self._pager.setVisible(scene.show_pager)
         if not scene.show_pager:
             return
-        self._page.setText(f"{scene.index + 1} / {scene.count}")
+        count = max(scene.count, 1)
+        self._paging = True
+        self._page.setRange(1, count)
+        self._page.setValue(scene.index + 1)
+        self._page_count.setText(f"/ {count}")
+        self._slider.setRange(0, count - 1)
+        self._slider.setValue(scene.index)
+        self._paging = False
         self._page_file.setText(scene.file_name)
         self._prev.setEnabled(scene.index > 0)
         self._next.setEnabled(scene.index + 1 < scene.count)
