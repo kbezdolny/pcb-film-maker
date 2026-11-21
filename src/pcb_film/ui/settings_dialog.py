@@ -23,9 +23,11 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QPushButton,
+    QMessageBox,
     QScrollArea,
     QApplication,
     QStackedWidget,
+    QToolButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -320,7 +322,18 @@ class SettingsDialog(QDialog):
         height.valueChanged.connect(
             lambda value, preset_id=preset.id: self._commit_preset_side(preset_id, "height_mm", value)
         )
-        delete = QPushButton("Delete")
+        delete = QToolButton()
+        delete.setObjectName(f"preset-delete-{preset.id}")
+        delete.setText("×")
+        delete.setAutoRaise(True)
+        delete.setToolTip("Remove")
+        delete.setAccessibleName("Remove")
+        delete.setCursor(Qt.CursorShape.PointingHandCursor)
+        delete.setStyleSheet(
+            "QToolButton { border: none; background: transparent; color: palette(placeholder-text);"
+            " font-size: 16px; padding: 0 4px; }"
+            "QToolButton:hover { color: palette(window-text); }"
+        )
         delete.clicked.connect(lambda _checked=False, preset_id=preset.id: self._delete_preset(preset_id))
         layout.addWidget(name, 1)
         layout.addWidget(width)
@@ -383,7 +396,19 @@ class SettingsDialog(QDialog):
         self._rebuild_presets()
 
     def _delete_preset(self, preset_id: str) -> None:
-        self._presets = [preset for preset in self._presets if preset.id != preset_id]
+        preset = self._preset_by_id(preset_id)
+        if preset is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Remove preset",
+            f'Remove "{preset.name}"?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._presets = [item for item in self._presets if item.id != preset_id]
         self._paper_note.clear()
         self._rebuild_presets()
 

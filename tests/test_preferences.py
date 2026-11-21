@@ -9,7 +9,16 @@ import pytest
 from PySide6.QtCore import QSettings, QTimer, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QComboBox, QGroupBox, QLabel, QListWidget, QPushButton, QScrollArea
+from PySide6.QtWidgets import (
+    QComboBox,
+    QGroupBox,
+    QLabel,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QToolButton,
+)
 
 from pcb_film.recent import RecentEntry
 from pcb_film.ui.file_explorer import ROLE_LAYER
@@ -348,6 +357,30 @@ def test_settings_sections_keep_their_lists_open(qapp) -> None:
     qapp.processEvents()
     assert dialog._table.isVisible()
     assert dialog._table.viewport().height() > dialog._table.rowHeight(0) * 6
+    dialog.close()
+
+
+def test_removing_a_paper_preset_asks_first(qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    dialog = SettingsDialog(Preferences.factory().snapshot(), lambda *_args: None)
+    dialog._add_preset()
+    preset_id = dialog._presets[0].id
+    button = dialog.findChild(QToolButton, f"preset-delete-{preset_id}")
+    assert button.text() == "×"
+    assert button.toolTip() == "Remove"
+
+    monkeypatch.setattr(
+        "pcb_film.ui.settings_dialog.QMessageBox.question",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.No,
+    )
+    button.click()
+    assert [preset.id for preset in dialog._presets] == [preset_id]
+
+    monkeypatch.setattr(
+        "pcb_film.ui.settings_dialog.QMessageBox.question",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
+    )
+    button.click()
+    assert dialog._presets == []
     dialog.close()
 
 
