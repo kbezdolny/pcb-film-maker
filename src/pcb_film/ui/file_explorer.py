@@ -657,7 +657,7 @@ class FileExplorer(QWidget):
             copy_keys=None if lookup is None else lookup("copy"),
             paste_keys=None if lookup is None else lookup("paste"),
         )
-        array_action = menu.addAction("Array…")
+        array_action = menu.addAction("Array")
         array_action.setEnabled(any(eligible_stack(stack) for stack in self.document.selected_stacks()))
         array_action.triggered.connect(self.array_requested.emit)
 

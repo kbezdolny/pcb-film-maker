@@ -363,7 +363,7 @@ class MainWindow(QMainWindow):
         close_action.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
         file_menu.addAction(close_action)
         tools_menu = self.menuBar().addMenu("Tools")
-        array_action = QAction("Array…", self)
+        array_action = QAction("Array", self)
         array_action.setEnabled(False)
         array_action.triggered.connect(self._open_array)
         tools_menu.addAction(array_action)
