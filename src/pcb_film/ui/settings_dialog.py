@@ -263,7 +263,7 @@ class SettingsDialog(QDialog):
         measurement_layout.addLayout(form)
         layout.addWidget(measurement)
 
-        paper, paper_layout = self._group("Paper")
+        paper, paper_layout = self._group("Paper presets")
         self._paper_rows = QVBoxLayout()
         host = QWidget()
         host.setLayout(self._paper_rows)

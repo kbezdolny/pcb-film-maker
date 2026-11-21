@@ -346,7 +346,7 @@ def test_settings_sections_keep_their_lists_open(qapp) -> None:
 
     dialog.show_section("Sheet")
     qapp.processEvents()
-    assert [box.title() for box in dialog.findChildren(QGroupBox)] == ["Measurement", "Paper"]
+    assert [box.title() for box in dialog.findChildren(QGroupBox)] == ["Measurement", "Paper presets"]
     assert dialog.findChild(QComboBox, "SettingsUnit").isVisible()
     paper = dialog.findChild(QScrollArea, "PaperList")
     assert paper.isVisible()
