@@ -372,7 +372,7 @@ def test_export_and_print_live_on_the_menu_bar(qapp) -> None:
     window = MainWindow()
     window._new_sheet()
     bar = [action.text() for action in window.menuBar().actions()]
-    assert bar == ["File", "Export", "Print", "Settings"]
+    assert bar == ["File", "Tools", "Export", "Print", "Settings"]
     menus = {action.text(): action.menu() for action in window.menuBar().actions()}
     assert menus["Settings"] is None
     assert menus["Export"] is None
