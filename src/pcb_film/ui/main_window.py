@@ -24,11 +24,8 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QPushButton,
     QMainWindow,
     QMessageBox,
     QSizePolicy,
@@ -71,9 +68,6 @@ from pcb_film.page import (
     adopt_user_preset,
     length_from_display,
     length_to_display,
-    new_preset_id,
-    paper_size_error,
-    preset_name_error,
 )
 from pcb_film.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
 from pcb_film.project_file import ProjectFileError, load_project, save_project
@@ -444,9 +438,6 @@ class MainWindow(QMainWindow):
         self.preset_combo.addItems([*PAPER_PRESETS.keys(), "Custom"])
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         bar.addWidget(self.preset_combo)
-        save_preset = QPushButton("Save preset…")
-        save_preset.clicked.connect(self._save_paper_preset)
-        bar.addWidget(save_preset)
 
         self.unit_combo = QComboBox()
         self.unit_combo.addItems(["mm", "in"])
@@ -595,47 +586,6 @@ class MainWindow(QMainWindow):
             self.document.page.apply_preset(self.document.page.preset, self._preferences.paper_presets)
         self._sync_paper_controls()
         self.document.notify_changed()
-
-    def _save_paper_preset(self) -> None:
-        if self._active is None:
-            return
-        page = self.document.page
-        width, height = (page.height_mm, page.width_mm) if page.landscape else (page.width_mm, page.height_mm)
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Save preset")
-        form = QFormLayout(dialog)
-        unit = self._unit
-        shown = f"{length_to_display(width, unit):g} × {length_to_display(height, unit):g} {unit}"
-        form.addRow(QLabel(f"Saves {shown}"))
-        name = QLineEdit()
-        form.addRow("Name", name)
-        note = QLabel()
-        note.setWordWrap(True)
-        form.addRow(note)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.rejected.connect(dialog.reject)
-
-        def accept() -> None:
-            error = paper_size_error(width, height)
-            if error is None:
-                error = preset_name_error(name.text(), [preset.name for preset in self._preferences.paper_presets])
-            if error is not None:
-                note.setText(error)
-                return
-            preset = PaperPreset(new_preset_id(), name.text().strip(), width, height)
-            self._preferences.paper_presets = (*self._preferences.paper_presets, preset)
-            self._preferences.save()
-            landscape = page.landscape
-            self.document.remember()
-            self.document.page.landscape = landscape
-            self.document.page.apply_preset(preset.name, self._preferences.paper_presets)
-            self._sync_paper_controls()
-            self.document.notify_changed()
-            dialog.accept()
-
-        buttons.accepted.connect(accept)
-        form.addRow(buttons)
-        dialog.exec()
 
     def _apply_paper_preset_edits(self, before: tuple[PaperPreset, ...], after: tuple[PaperPreset, ...]) -> None:
         """Rename, resize, or drop presets on every open sheet. Size changes undo to Custom."""
