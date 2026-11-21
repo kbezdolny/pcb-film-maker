@@ -412,6 +412,7 @@ def test_dialog_pager_steps_through_stack_files(qapp, fixture_dir: Path) -> None
     assert dialog._page_file.text() == "amp_First.pdf"
     dialog.show()
     qapp.processEvents()
+    assert dialog._slider.y() < dialog._prev.y()
     edit = dialog._page.lineEdit()
     assert edit is not None
     edit.setFocus()

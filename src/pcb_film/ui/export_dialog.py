@@ -146,8 +146,8 @@ class ExportDialog(QDialog):
         self._pager = QWidget()
         pager_box = QVBoxLayout(self._pager)
         pager_box.setContentsMargins(0, 0, 0, 0)
-        pager_box.addLayout(pager_row)
         pager_box.addWidget(self._slider)
+        pager_box.addLayout(pager_row)
         pager_box.addWidget(self._page_file)
 
         preview_col = QVBoxLayout()
