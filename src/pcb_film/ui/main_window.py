@@ -385,6 +385,7 @@ class MainWindow(QMainWindow):
             "save-as": save_as_action,
             "export": export_action,
             "print": print_action,
+            "array": array_action,
             "close": close_action,
         }
         settings_action = QAction("Settings", self)

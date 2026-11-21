@@ -69,6 +69,7 @@ COMMANDS = (
     Command("save-as", "Save As", "Ctrl+Shift+S"),
     Command("export", "Export", "Ctrl+E"),
     Command("print", "Print", "Ctrl+P"),
+    Command("array", "Array", "Ctrl+Shift+A"),
     Command("close", "Close", "Ctrl+W", "Ctrl+F4"),
     Command("next-sheet", "Next sheet", "Ctrl+Tab"),
     Command("previous-sheet", "Previous sheet", "Ctrl+Shift+Tab"),

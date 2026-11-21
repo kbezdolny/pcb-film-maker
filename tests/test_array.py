@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QDialog
 
 from pcb_film.array import ArrayEdit, tile_size
@@ -193,6 +194,9 @@ def test_array_command_follows_the_selection(qapp, fixture_dir: Path) -> None:
     menu = window.explorer.menu_for(item)
     labels = [action.text() for action in menu.actions() if not action.isSeparator()]
     assert labels[labels.index("Copy and paste") + 1] == "Array"
+    assert window._array_action.shortcut() == QKeySequence("Ctrl+Shift+A")
+    array_item = next(action for action in menu.actions() if action.text() == "Array")
+    assert array_item.shortcut() == QKeySequence("Ctrl+Shift+A")
 
     window.document.stacks[0].visible = False
     window.document.notify_structure()

@@ -658,6 +658,8 @@ class FileExplorer(QWidget):
             paste_keys=None if lookup is None else lookup("paste"),
         )
         array_action = menu.addAction("Array")
+        if lookup is not None:
+            array_action.setShortcuts(lookup("array"))
         array_action.setEnabled(any(eligible_stack(stack) for stack in self.document.selected_stacks()))
         array_action.triggered.connect(self.array_requested.emit)
 
