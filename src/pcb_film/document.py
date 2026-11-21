@@ -224,6 +224,34 @@ class FilmDocument(QObject):
         state_id, _snap = self._history.pop()
         self._move_state(state_id)
 
+    def snapshot(self) -> tuple:
+        """The sheet as it is now, so a preview can put it back."""
+        return self._capture()
+
+    def restore_snapshot(self, snap: tuple) -> None:
+        """Put a snapshot back. This does not become an undo step."""
+        self._apply(snap)
+
+    def remember_snapshot(self, before: tuple) -> None:
+        """The sheet already shows the edit. Undo returns to ``before``."""
+        if self._restoring:
+            return
+        self._open_placement = False
+        self._history.append((self._state_id, before))
+        self._redo.clear()
+        if len(self._history) > _UNDO_LIMIT:
+            del self._history[:-_UNDO_LIMIT]
+        self._move_state(self._state_id + 1)
+
+    def select_ids(self, stack_ids: list[str]) -> bool:
+        """Select these stacks. The last one is the primary."""
+        if not stack_ids:
+            return False
+        changed = self._assign_selection(stack_ids, stack_ids[-1], None, anchor=stack_ids[0])
+        if changed:
+            self.selection_changed.emit()
+        return changed
+
     def undo(self) -> bool:
         if not self._history or self._restoring:
             return False
