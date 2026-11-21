@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pcb_film.array import eligible_stack
 from pcb_film.document import FilmDocument
 from pcb_film.gerber_load import FilmLayer
 from pcb_film.stack import BoardStack
@@ -434,6 +435,7 @@ class _InsetSelectionDelegate(QStyledItemDelegate):
 class FileExplorer(QWidget):
     add_files_requested = Signal()
     new_stack_requested = Signal()
+    array_requested = Signal()
 
     def __init__(self, document: FilmDocument, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -655,6 +657,9 @@ class FileExplorer(QWidget):
             copy_keys=None if lookup is None else lookup("copy"),
             paste_keys=None if lookup is None else lookup("paste"),
         )
+        array_action = menu.addAction("Array…")
+        array_action.setEnabled(any(eligible_stack(stack) for stack in self.document.selected_stacks()))
+        array_action.triggered.connect(self.array_requested.emit)
 
     def _file_menu(self, menu: QMenu) -> None:
         self._visible_action(menu, self._selected_layer_visible(), self._set_layer_visible)
