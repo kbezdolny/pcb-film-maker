@@ -1015,4 +1015,50 @@ def test_right_click_on_the_board_opens_the_stack_menu(qapp, fixture_dir: Path) 
     third.visible = False
     hidden = _page_point(canvas, third.x_mm + 2.0, third.y_mm + 2.0)
     assert "Add file" in _canvas_menu_labels(canvas, hidden)
+    assert "Invert files" in _canvas_menu_labels(canvas, hidden)
+    window.close()
+
+
+def test_invert_files_flips_every_file_in_the_selection(qapp, fixture_dir: Path) -> None:
+    del qapp
+    window = MainWindow()
+    window._new_sheet()
+    document = window.document
+    document.add_files(
+        [
+            fixture_dir / "board-F_Cu.gbr",
+            fixture_dir / "board.drl",
+        ]
+    )
+    empty = document.create_stack()
+    other = document.add_files([fixture_dir / "board-F_Mask.gbr"], new_stack=True)
+    copper, drill = document.stacks[0].layers
+    mask = other.layers[0]
+    copper.invert = False
+    drill.invert = True
+    drill.visible = False
+    mask.invert = True
+    document.select_stacks([document.stacks[0].id, other.id, empty.id], primary_id=document.stacks[0].id)
+    assert window.inspector.invert_files_button.isEnabled()
+
+    header = _stack_header(window, document.stacks[0].id)
+    stack_menu = window.explorer.menu_for(header)
+    labels = [action.text() for action in stack_menu.actions()]
+    assert labels[labels.index("Visible") + 1] == "Invert files"
+    file_menu = window.explorer.menu_for(_file_row(window, copper.id))
+    assert all(action.text() != "Invert files" for action in file_menu.actions())
+
+    assert document.invert_selected_files()
+    assert copper.invert is True
+    assert drill.invert is False
+    assert drill.visible is False
+    assert mask.invert is False
+    assert document.undo()
+    assert copper.invert is False
+    assert drill.invert is True
+    assert mask.invert is True
+
+    document.select(empty.id, None)
+    assert window.inspector.invert_files_button.isEnabled() is False
+    assert document.invert_selected_files() is False
     window.close()

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -137,6 +138,9 @@ class Inspector(QWidget):
         place_form.addRow("Y", self.y_spin)
         place_form.addRow(frame_row)
         place_form.addRow(self.marks_check)
+        self.invert_files_button = QPushButton("Invert files")
+        self.invert_files_button.clicked.connect(self._invert_files)
+        place_form.addRow(self.invert_files_button)
         layout.addWidget(self.place_box)
         layout.addStretch(1)
 
@@ -209,6 +213,7 @@ class Inspector(QWidget):
 
         stacks = self.document.selected_stacks()
         enabled = stack is not None
+        self.invert_files_button.setEnabled(any(item.layers for item in stacks))
         for widget in (
             self.stack_name,
             self.x_spin,
@@ -254,6 +259,9 @@ class Inspector(QWidget):
             return
         box.setTristate(False)
         box.setChecked(bool(flags) and all(flags))
+
+    def _invert_files(self) -> None:
+        self.document.invert_selected_files()
 
     def _apply_file(self) -> None:
         if self._updating:

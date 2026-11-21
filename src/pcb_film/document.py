@@ -441,6 +441,18 @@ class FilmDocument(QObject):
         self.selection_changed.emit()
         return stack
 
+    def invert_selected_files(self) -> bool:
+        """Flip Invert on every file in the selected stacks. One undo restores the click."""
+        stacks = [stack for stack in self.selected_stacks() if stack.layers]
+        if not stacks:
+            return False
+        self.remember()
+        for stack in stacks:
+            for layer in stack.layers:
+                layer.invert = not layer.invert
+        self.notify_structure()
+        return True
+
     def nudge_selected_stacks(self, dx_mm: float, dy_mm: float) -> bool:
         """Move every selected stack by the same amount. Repeated nudges are one undo."""
         stacks = self.selected_stacks()
