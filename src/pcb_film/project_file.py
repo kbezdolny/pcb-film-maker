@@ -165,13 +165,16 @@ def _encode(document: FilmDocument) -> bytes:
             }
         )
     page = document.page
+    # A user preset is this app's name for the rectangle. The file keeps Custom so an
+    # older build, which only knows the built-in names, still opens at the same size.
+    known = page.preset in _PRESETS
     encoded = json.dumps(
         {
             "page": {
-                "preset": page.preset,
+                "preset": page.preset if known else "Custom",
                 "width_mm": page.width_mm,
                 "height_mm": page.height_mm,
-                "landscape": page.landscape,
+                "landscape": page.landscape if known else False,
             },
             "stacks": stacks,
         },

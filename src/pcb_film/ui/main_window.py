@@ -24,8 +24,11 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QPushButton,
     QMainWindow,
     QMessageBox,
     QSizePolicy,
@@ -62,7 +65,16 @@ from pcb_film.export_plan import (
 from pcb_film.ui.array_dialog import ArrayDialog
 from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
 from pcb_film.gerber_load import GerberLoadError
-from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
+from pcb_film.page import (
+    PAPER_PRESETS,
+    PaperPreset,
+    adopt_user_preset,
+    length_from_display,
+    length_to_display,
+    new_preset_id,
+    paper_size_error,
+    preset_name_error,
+)
 from pcb_film.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.recent import RecentProjects
@@ -432,6 +444,9 @@ class MainWindow(QMainWindow):
         self.preset_combo.addItems([*PAPER_PRESETS.keys(), "Custom"])
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         bar.addWidget(self.preset_combo)
+        save_preset = QPushButton("Save preset…")
+        save_preset.clicked.connect(self._save_paper_preset)
+        bar.addWidget(save_preset)
 
         self.unit_combo = QComboBox()
         self.unit_combo.addItems(["mm", "in"])
@@ -474,6 +489,7 @@ class MainWindow(QMainWindow):
         self.width_spin.blockSignals(True)
         self.height_spin.blockSignals(True)
         self.landscape_check.blockSignals(True)
+        self._fill_preset_combo()
         self.preset_combo.setCurrentText(page.preset)
         self._configure_paper_spins()
         self.width_spin.setValue(length_to_display(page.width_mm, self._unit))
@@ -487,6 +503,14 @@ class MainWindow(QMainWindow):
         self.width_spin.blockSignals(False)
         self.height_spin.blockSignals(False)
         self.landscape_check.blockSignals(False)
+
+    def _fill_preset_combo(self) -> None:
+        names = [*PAPER_PRESETS.keys(), *[preset.name for preset in self._preferences.paper_presets], "Custom"]
+        current = [self.preset_combo.itemText(index) for index in range(self.preset_combo.count())]
+        if current == names:
+            return
+        self.preset_combo.clear()
+        self.preset_combo.addItems(names)
 
     def _configure_paper_spins(self) -> None:
         if self._unit == "in":
@@ -540,9 +564,12 @@ class MainWindow(QMainWindow):
             return
         self._preferences = dialog.draft.snapshot()
         self._preferences.save()
+        self._apply_paper_preset_edits(before.paper_presets, self._preferences.paper_presets)
         self._preview_settings(self._preferences.theme, self._preferences.backdrop, self._preferences.unit)
         self._apply_command_shortcuts()
         self._sync_sheet_actions(self._active is not None)
+        if self._active is not None:
+            self._sync_paper_controls()
 
     def _on_preset_changed(self, name: str) -> None:
         self.document.remember()
@@ -550,7 +577,7 @@ class MainWindow(QMainWindow):
             self.document.page.set_custom(self._paper_mm(self.width_spin), self._paper_mm(self.height_spin))
         else:
             self.document.page.landscape = self.landscape_check.isChecked()
-            self.document.page.apply_preset(name)
+            self.document.page.apply_preset(name, self._preferences.paper_presets)
         self._sync_paper_controls()
         self.document.notify_changed()
 
@@ -565,9 +592,78 @@ class MainWindow(QMainWindow):
         self.document.remember()
         self.document.page.landscape = checked
         if self.document.page.preset != "Custom":
-            self.document.page.apply_preset(self.document.page.preset)
+            self.document.page.apply_preset(self.document.page.preset, self._preferences.paper_presets)
         self._sync_paper_controls()
         self.document.notify_changed()
+
+    def _save_paper_preset(self) -> None:
+        if self._active is None:
+            return
+        page = self.document.page
+        width, height = (page.height_mm, page.width_mm) if page.landscape else (page.width_mm, page.height_mm)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Save preset")
+        form = QFormLayout(dialog)
+        unit = self._unit
+        shown = f"{length_to_display(width, unit):g} × {length_to_display(height, unit):g} {unit}"
+        form.addRow(QLabel(f"Saves {shown}"))
+        name = QLineEdit()
+        form.addRow("Name", name)
+        note = QLabel()
+        note.setWordWrap(True)
+        form.addRow(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.rejected.connect(dialog.reject)
+
+        def accept() -> None:
+            error = paper_size_error(width, height)
+            if error is None:
+                error = preset_name_error(name.text(), [preset.name for preset in self._preferences.paper_presets])
+            if error is not None:
+                note.setText(error)
+                return
+            preset = PaperPreset(new_preset_id(), name.text().strip(), width, height)
+            self._preferences.paper_presets = (*self._preferences.paper_presets, preset)
+            self._preferences.save()
+            landscape = page.landscape
+            self.document.remember()
+            self.document.page.landscape = landscape
+            self.document.page.apply_preset(preset.name, self._preferences.paper_presets)
+            self._sync_paper_controls()
+            self.document.notify_changed()
+            dialog.accept()
+
+        buttons.accepted.connect(accept)
+        form.addRow(buttons)
+        dialog.exec()
+
+    def _apply_paper_preset_edits(self, before: tuple[PaperPreset, ...], after: tuple[PaperPreset, ...]) -> None:
+        """Rename, resize, or drop presets on every open sheet. Size changes undo to Custom."""
+        previous = {preset.id: preset for preset in before}
+        current = {preset.id: preset for preset in after}
+        for sheet in self._sheets:
+            page = sheet.document.page
+            match = next((preset for preset in before if preset.name == page.preset), None)
+            if match is None:
+                continue
+            updated = current.get(match.id)
+            if updated is None:
+                page.preset = "Custom"
+                page.landscape = False
+                sheet.document.notify_changed()
+                continue
+            resized = (updated.width_mm, updated.height_mm) != (match.width_mm, match.height_mm)
+            if resized:
+                landscape = page.landscape
+                undo = sheet.document.snapshot_as_custom_page()
+                page.landscape = landscape
+                page.apply_preset(updated.name, after)
+                sheet.document.remember_snapshot(undo)
+                sheet.document.notify_changed()
+                continue
+            if updated.name != match.name:
+                page.preset = updated.name
+                sheet.document.notify_changed()
 
     def _add_files(self) -> None:
         paths, _filter = QFileDialog.getOpenFileNames(self, "Import Gerber / drill files", "", GERBER_FILTER)
@@ -627,6 +723,7 @@ class MainWindow(QMainWindow):
                     return True
         try:
             loaded = load_project(path)
+            adopt_user_preset(loaded.page, self._preferences.paper_presets)
         except (ProjectFileError, OSError) as exc:
             QMessageBox.warning(self, "Could not open", str(exc))
             return False

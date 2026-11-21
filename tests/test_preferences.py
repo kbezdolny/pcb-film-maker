@@ -15,6 +15,7 @@ from pcb_film.recent import RecentEntry
 from pcb_film.ui.file_explorer import ROLE_LAYER
 from pcb_film.ui.settings_dialog import SettingsDialog
 
+from pcb_film.page import PaperPreset
 from pcb_film.preferences import (
     FACTORY_BACKDROP,
     THEMES,
@@ -316,4 +317,62 @@ def test_stack_menu_shows_the_stack_chords_and_the_file_menu_does_not(qapp, fixt
     file_copy = next(action for action in file_menu.actions() if action.text() == "Copy")
     assert file_remove.shortcuts() == []
     assert file_copy.shortcuts() == []
+    window.close()
+
+
+def test_paper_presets_reload_and_a_reserved_name_is_dropped(tmp_path: Path) -> None:
+    store = QSettings(str(tmp_path / "prefs.ini"), QSettings.Format.IniFormat)
+    preferences = Preferences.factory(store)
+    preferences.paper_presets = (PaperPreset("one", "Film", 180.0, 250.0),)
+    preferences.save()
+    loaded = Preferences.read(store)
+    assert loaded.paper_presets == (PaperPreset("one", "Film", 180.0, 250.0),)
+
+    raw = json.loads(store.value("preferences/v1"))
+    raw["paper_presets"].append({"id": "two", "name": "A4", "width_mm": 210.0, "height_mm": 297.0})
+    raw["paper_presets"].append({"id": "one", "name": "Other", "width_mm": 20.0, "height_mm": 20.0})
+    store.setValue("preferences/v1", json.dumps(raw))
+    again = Preferences.read(store)
+    assert [preset.name for preset in again.paper_presets] == ["Film"]
+
+
+def test_settings_paper_add_resize_and_restore(qapp) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    before = window._preferences.paper_presets
+    dialog = SettingsDialog(window._preferences.snapshot(), lambda *_args: None, window)
+    dialog._add_preset()
+    assert dialog._presets[0].name == "Preset 1"
+    assert (dialog._presets[0].width_mm, dialog._presets[0].height_mm) == (210.0, 297.0)
+    dialog._restore_defaults()
+    assert dialog._presets[0].name == "Preset 1"
+    dialog._presets[0].name = "A4"
+    dialog.accept()
+    assert dialog.result() == 0
+    assert dialog._paper_note.text() == "That name is already used."
+    dialog._presets[0].name = "Preset 1"
+    dialog.accept()
+    window._preferences = dialog.draft.snapshot()
+    window._apply_paper_preset_edits(before, window._preferences.paper_presets)
+    window._sync_paper_controls()
+    names = [window.preset_combo.itemText(index) for index in range(window.preset_combo.count())]
+    assert names[-2] == "Preset 1"
+
+    window.preset_combo.setCurrentText("Preset 1")
+    window.landscape_check.setChecked(True)
+    assert window.document.page.size_mm() == (297.0, 210.0)
+    previous = window._preferences.paper_presets
+    editor = SettingsDialog(window._preferences.snapshot(), lambda *_args: None, window)
+    editor._presets[0].width_mm = 180.0
+    editor._presets[0].height_mm = 250.0
+    editor.accept()
+    window._apply_paper_preset_edits(previous, editor.draft.paper_presets)
+    window._preferences = editor.draft.snapshot()
+    assert window.document.page.preset == "Preset 1"
+    assert window.document.page.landscape is True
+    assert window.document.page.size_mm() == (250.0, 180.0)
+    assert window.document.undo()
+    assert window.document.page.preset == "Custom"
+    assert window.document.page.landscape is False
+    assert window.document.page.size_mm() == (297.0, 210.0)
     window.close()

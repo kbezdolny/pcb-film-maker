@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QToolBar, QWidget
 from pcb_film.app import StartupError, project_argument
 from pcb_film.document import FilmDocument
 from pcb_film.export import export_pdf
-from pcb_film.page import PAPER_PRESETS
+from pcb_film.page import PAPER_PRESETS, PaperPreset, adopt_user_preset
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.roles import LayerRole
 from pcb_film.ui.main_window import MainWindow
@@ -502,6 +502,25 @@ class _Question:
 
     def exec(self) -> QMessageBox.StandardButton:
         return self._choice
+
+
+def test_a_user_preset_is_stored_as_custom(qapp, tmp_path: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    document.page.preset = "Film"
+    document.page.landscape = True
+    document.page.width_mm = 250.0
+    document.page.height_mm = 180.0
+    path = tmp_path / "film.pcbf"
+    save_project(path, document)
+    loaded = load_project(path)
+    assert loaded.page.preset == "Custom"
+    assert loaded.page.landscape is False
+    assert loaded.page.size_mm() == (250.0, 180.0)
+    adopt_user_preset(loaded.page, (PaperPreset("id", "Film", 180.0, 250.0),))
+    assert loaded.page.preset == "Film"
+    assert loaded.page.landscape is True
+    assert loaded.page.size_mm() == (250.0, 180.0)
 
 
 def _patch_question(monkeypatch: pytest.MonkeyPatch, choice: QMessageBox.StandardButton) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeyEvent
@@ -18,7 +19,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
+    QScrollArea,
     QApplication,
     QTableWidget,
     QTableWidgetItem,
@@ -26,6 +29,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pcb_film.page import (
+    PAPER_MAX_MM,
+    PAPER_MIN_MM,
+    PAPER_PRESETS,
+    PaperPreset,
+    length_from_display,
+    length_to_display,
+    new_preset_id,
+    next_preset_name,
+    preset_name_error,
+)
 from pcb_film.preferences import (
     COMMANDS,
     FACTORY_BACKDROP,
@@ -47,6 +61,14 @@ from pcb_film.preferences import (
 
 _LISTENING = "Press a shortcut…"
 Preview = Callable[[str, str, str], None]
+
+
+@dataclass
+class _PresetDraft:
+    id: str
+    name: str
+    width_mm: float
+    height_mm: float
 
 
 class _ShortcutTable(QTableWidget):
@@ -85,12 +107,18 @@ class SettingsDialog(QDialog):
         self._listening: tuple[int, int] | None = None
         self._listen_text = ""
         self._shortcuts = {key: (pair[0], pair[1]) for key, pair in self.draft.shortcuts.items()}
+        self._presets = [
+            _PresetDraft(preset.id, preset.name, preset.width_mm, preset.height_mm)
+            for preset in self.draft.paper_presets
+        ]
+        self._preset_fields: dict[str, tuple[QLineEdit, QDoubleSpinBox, QDoubleSpinBox]] = {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(10)
         root.addWidget(self._appearance())
         root.addWidget(self._measurement())
+        root.addWidget(self._paper())
         root.addWidget(self._hotkeys(), 1)
 
         buttons = QDialogButtonBox(
@@ -171,6 +199,135 @@ class SettingsDialog(QDialog):
         form.addRow("Arrow", self._coarse)
         form.addRow("Shift+arrow", self._fine)
         return box
+
+    def _paper(self) -> QGroupBox:
+        box = QGroupBox("Paper")
+        layout = QVBoxLayout(box)
+        self._paper_rows = QVBoxLayout()
+        host = QWidget()
+        host.setLayout(self._paper_rows)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(host)
+        scroll.setFixedHeight(160)
+        layout.addWidget(scroll)
+        add = QPushButton("Add")
+        add.setObjectName("PaperAdd")
+        add.clicked.connect(self._add_preset)
+        layout.addWidget(add)
+        self._paper_note = QLabel()
+        self._paper_note.setWordWrap(True)
+        layout.addWidget(self._paper_note)
+        self._rebuild_presets()
+        return box
+
+    def _rebuild_presets(self) -> None:
+        while self._paper_rows.count():
+            item = self._paper_rows.takeAt(0)
+            widget = item.widget()
+            if widget is None:
+                continue
+            widget.blockSignals(True)
+            for child in widget.findChildren(QWidget):
+                child.blockSignals(True)
+            widget.deleteLater()
+        self._preset_fields = {}
+        for preset in self._presets:
+            self._paper_rows.addWidget(self._preset_row(preset))
+        self._paper_rows.addStretch(1)
+
+    def _preset_row(self, preset: _PresetDraft) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        name = QLineEdit(preset.name)
+        name.setObjectName(f"preset-name-{preset.id}")
+        name.editingFinished.connect(lambda preset_id=preset.id: self._commit_preset_name(preset_id))
+        width = self._paper_spin(preset.width_mm)
+        height = self._paper_spin(preset.height_mm)
+        width.valueChanged.connect(
+            lambda value, preset_id=preset.id: self._commit_preset_side(preset_id, "width_mm", value)
+        )
+        height.valueChanged.connect(
+            lambda value, preset_id=preset.id: self._commit_preset_side(preset_id, "height_mm", value)
+        )
+        delete = QPushButton("Delete")
+        delete.clicked.connect(lambda _checked=False, preset_id=preset.id: self._delete_preset(preset_id))
+        layout.addWidget(name, 1)
+        layout.addWidget(width)
+        layout.addWidget(height)
+        layout.addWidget(delete)
+        self._preset_fields[preset.id] = (name, width, height)
+        return row
+
+    def _paper_spin(self, millimetres: float) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        self._configure_paper_spin(spin)
+        spin.setValue(length_to_display(millimetres, self.draft.unit))
+        return spin
+
+    def _configure_paper_spin(self, spin: QDoubleSpinBox) -> None:
+        if self.draft.unit == "in":
+            low = length_to_display(PAPER_MIN_MM, "in")
+            high = length_to_display(PAPER_MAX_MM, "in")
+            spin.setRange(low, high)
+            spin.setDecimals(3)
+            spin.setSingleStep(0.1)
+            spin.setSuffix(" in")
+            return
+        spin.setRange(PAPER_MIN_MM, PAPER_MAX_MM)
+        spin.setDecimals(1)
+        spin.setSingleStep(1.0)
+        spin.setSuffix(" mm")
+
+    def _preset_by_id(self, preset_id: str) -> _PresetDraft | None:
+        for preset in self._presets:
+            if preset.id == preset_id:
+                return preset
+        return None
+
+    def _commit_preset_name(self, preset_id: str) -> None:
+        preset = self._preset_by_id(preset_id)
+        fields = self._preset_fields.get(preset_id)
+        if preset is None or fields is None:
+            return
+        error = preset_name_error(fields[0].text(), [item.name for item in self._presets], ignore=preset.name)
+        if error is not None:
+            self._paper_note.setText(error)
+            fields[0].setText(preset.name)
+            return
+        preset.name = fields[0].text().strip()
+        fields[0].setText(preset.name)
+        self._paper_note.clear()
+
+    def _commit_preset_side(self, preset_id: str, side: str, value: float) -> None:
+        preset = self._preset_by_id(preset_id)
+        if preset is None:
+            return
+        setattr(preset, side, length_from_display(value, self.draft.unit))
+
+    def _add_preset(self) -> None:
+        name = next_preset_name([preset.name for preset in self._presets])
+        width, height = PAPER_PRESETS["A4"]
+        self._presets.append(_PresetDraft(new_preset_id(), name, width, height))
+        self._paper_note.clear()
+        self._rebuild_presets()
+
+    def _delete_preset(self, preset_id: str) -> None:
+        self._presets = [preset for preset in self._presets if preset.id != preset_id]
+        self._paper_note.clear()
+        self._rebuild_presets()
+
+    def _sync_preset_units(self) -> None:
+        for preset in self._presets:
+            fields = self._preset_fields.get(preset.id)
+            if fields is None:
+                continue
+            for spin, millimetres in ((fields[1], preset.width_mm), (fields[2], preset.height_mm)):
+                spin.blockSignals(True)
+                self._configure_paper_spin(spin)
+                spin.setValue(length_to_display(millimetres, self.draft.unit))
+                spin.blockSignals(False)
 
     def _nudge_spin(self, name: str, value: float) -> QDoubleSpinBox:
         spin = QDoubleSpinBox()
@@ -292,6 +449,7 @@ class SettingsDialog(QDialog):
 
     def _on_unit(self, unit: str) -> None:
         self.draft.unit = unit
+        self._sync_preset_units()
         self._preview()
 
     def _pick_backdrop(self) -> None:
@@ -338,6 +496,17 @@ class SettingsDialog(QDialog):
     def accept(self) -> None:  # noqa: N802
         # A slot that is still listening keeps the chord it had.
         self.abandon_listen()
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QLineEdit):
+            focused.clearFocus()
+        for preset in self._presets:
+            error = preset_name_error(preset.name, [item.name for item in self._presets], ignore=preset.name)
+            if error is not None:
+                self._paper_note.setText(error)
+                return
+        self.draft.paper_presets = tuple(
+            PaperPreset(preset.id, preset.name, preset.width_mm, preset.height_mm) for preset in self._presets
+        )
         self.draft.shortcuts = {key: (pair[0], pair[1]) for key, pair in self._shortcuts.items()}
         self.draft.nudge_coarse_mm = self._coarse.value()
         self.draft.nudge_fine_mm = self._fine.value()
