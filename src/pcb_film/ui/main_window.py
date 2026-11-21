@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+from pcb_film.array import eligible_stack
 from pcb_film.document import FilmDocument
 from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
 from pcb_film.export import (
@@ -57,6 +58,7 @@ from pcb_film.export_plan import (
     one_file_name,
     sample_export_name,
 )
+from pcb_film.ui.array_dialog import ArrayDialog
 from pcb_film.ui.export_dialog import ExportDialog
 from pcb_film.gerber_load import GerberLoadError
 from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
@@ -173,6 +175,7 @@ class MainWindow(QMainWindow):
         self._recent = recent if recent is not None else _recent_store()
         self._export_settings = ExportSettings()
         self._stack_shortcuts: tuple[QShortcut, ...] = ()
+        self._watched: FilmDocument | None = None
         self.resize(1400, 860)
         app = QApplication.instance()
         if app is not None:
@@ -227,6 +230,7 @@ class MainWindow(QMainWindow):
             app.installEventFilter(self)
         self.explorer.add_files_requested.connect(self._add_files)
         self.explorer.new_stack_requested.connect(self._new_stack)
+        self.explorer.array_requested.connect(self._open_array)
         self.canvas.stack_menu_requested.connect(self.explorer.show_stack_menu)
         self._show_home()
 
@@ -355,15 +359,22 @@ class MainWindow(QMainWindow):
         file_menu.addAction(save_action)
         file_menu.addAction(save_as_action)
         file_menu.addSeparator()
-        close_action = QAction("Close", self)
-        close_action.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
-        file_menu.addAction(close_action)
         export_action = QAction("Export", self)
         export_action.triggered.connect(self._export)
         print_action = QAction("Print", self)
         print_action.triggered.connect(self._print)
-        self.menuBar().addAction(export_action)
-        self.menuBar().addAction(print_action)
+        file_menu.addAction(export_action)
+        file_menu.addAction(print_action)
+        file_menu.addSeparator()
+        close_action = QAction("Close", self)
+        close_action.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
+        file_menu.addAction(close_action)
+        tools_menu = self.menuBar().addMenu("Tools")
+        array_action = QAction("Array", self)
+        array_action.setEnabled(False)
+        array_action.triggered.connect(self._open_array)
+        tools_menu.addAction(array_action)
+        self._array_action = array_action
         self._save_action = save_action
         self._save_as_action = save_as_action
         self._close_action = close_action
@@ -375,6 +386,7 @@ class MainWindow(QMainWindow):
             "save-as": save_as_action,
             "export": export_action,
             "print": print_action,
+            "array": array_action,
             "close": close_action,
         }
         settings_action = QAction("Settings", self)
@@ -791,6 +803,7 @@ class MainWindow(QMainWindow):
             return
         self._pages.setCurrentWidget(self._workspace)
         self._sync_sheet_actions(True)
+        self._watch_sheet(sheet.document)
         self.explorer.set_document(sheet.document, sheet.collapsed)
         self.canvas.set_document(sheet.document)
         self.canvas.set_display_unit(self._unit)
@@ -804,6 +817,7 @@ class MainWindow(QMainWindow):
         self._home.set_entries(self._recent.entries())
         self._pages.setCurrentWidget(self._home)
         self._sync_sheet_actions(False)
+        self._watch_sheet(None)
         self.setWindowTitle("PCB Film")
 
     def _sync_sheet_actions(self, enabled: bool) -> None:
@@ -814,6 +828,39 @@ class MainWindow(QMainWindow):
             action.setEnabled(enabled)
         for shortcut in self._stack_shortcuts:
             shortcut.setEnabled(enabled)
+        if not enabled:
+            self._array_action.setEnabled(False)
+
+    def _watch_sheet(self, document: FilmDocument | None) -> None:
+        current = self._watched
+        if current is not document:
+            if current is not None:
+                current.selection_changed.disconnect(self._sync_array_action)
+                current.structure_changed.disconnect(self._sync_array_action)
+            self._watched = document
+            if document is not None:
+                document.selection_changed.connect(self._sync_array_action)
+                document.structure_changed.connect(self._sync_array_action)
+        self._sync_array_action()
+
+    def _sync_array_action(self) -> None:
+        document = self._watched
+        if self._active is None or document is None:
+            self._array_action.setEnabled(False)
+            return
+        self._array_action.setEnabled(any(eligible_stack(stack) for stack in document.selected_stacks()))
+
+    def _open_array(self) -> None:
+        # The stack menu is still closing. Opening the dialog on the next turn
+        # lets that menu release the pointer first.
+        QTimer.singleShot(0, self._show_array)
+
+    def _show_array(self) -> None:
+        if self._active is None:
+            return
+        if not any(eligible_stack(stack) for stack in self.document.selected_stacks()):
+            return
+        ArrayDialog(self.document, self._unit, self).exec()
 
     def _store_view(self) -> None:
         sheet = self._active

@@ -367,22 +367,20 @@ def test_closing_the_last_sheet_returns_to_the_start_page(qapp, monkeypatch: pyt
     window.close()
 
 
-def test_export_and_print_live_on_the_menu_bar(qapp) -> None:
+def test_export_and_print_live_in_the_file_menu(qapp) -> None:
     del qapp
     window = MainWindow()
     window._new_sheet()
     bar = [action.text() for action in window.menuBar().actions()]
-    assert bar == ["File", "Export", "Print", "Settings"]
+    assert bar == ["File", "Tools", "Settings"]
     menus = {action.text(): action.menu() for action in window.menuBar().actions()}
     assert menus["Settings"] is None
-    assert menus["Export"] is None
-    assert menus["Print"] is None
     file_menu = menus["File"]
     file_labels = [action.text() for action in file_menu.actions() if not action.isSeparator()]
-    assert file_labels == ["New", "Open", "Open Recent", "Save", "Save As", "Close"]
-    export = next(action for action in window.menuBar().actions() if action.text() == "Export")
+    assert file_labels == ["New", "Open", "Open Recent", "Save", "Save As", "Export", "Print", "Close"]
+    export = next(action for action in file_menu.actions() if action.text() == "Export")
     assert export.shortcut() == QKeySequence("Ctrl+E")
-    print_action = next(action for action in window.menuBar().actions() if action.text() == "Print")
+    print_action = next(action for action in file_menu.actions() if action.text() == "Print")
     assert print_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Print)
     close_action = next(action for action in file_menu.actions() if action.text() == "Close")
     assert close_action.shortcut() == QKeySequence("Ctrl+W")
