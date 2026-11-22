@@ -26,7 +26,7 @@ from pcb_film.export.export_plan import (
 from pcb_film.sheet.page import MM_PER_INCH
 from pcb_film.paint.render import stack_drawing_bounds
 from pcb_film.sheet.stack import BoardStack
-from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
+from pcb_film.ui.export.export_dialog import ExportDialog, OutsideNameList
 from pcb_film.ui.main_window import MainWindow
 
 

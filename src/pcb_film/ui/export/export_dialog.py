@@ -35,7 +35,7 @@ from pcb_film.export.export_plan import (
     settings_after_per_stack,
     stacks_label,
 )
-from pcb_film.ui.export_preview import ExportPreview, FilmHandle
+from pcb_film.ui.export.export_preview import ExportPreview, FilmHandle
 
 _KIND_LABELS = {"pdf": "PDF", "png": "PNG", "jpeg": "JPEG", "svg": "SVG"}
 _OUTSIDE_VALUE = (

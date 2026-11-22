@@ -60,7 +60,7 @@ from pcb_film.export.export_plan import (
     sample_export_name,
 )
 from pcb_film.ui.array_dialog import ArrayDialog
-from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
+from pcb_film.ui.export.export_dialog import ExportDialog, OutsideNameList
 from pcb_film.io.gerber_load import GerberLoadError
 from pcb_film.sheet.page import (
     PAPER_PRESETS,
