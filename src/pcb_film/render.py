@@ -20,12 +20,12 @@ from gerbonara import MM
 from gerbonara.graphic_primitives import ArcPoly, Circle
 
 from pcb_film.outline import Point, offset_outward, outline_loops_local
-from pcb_film.roles import LayerRole
+from pcb_film.io.roles import LayerRole
 from pcb_film.stack import FRAME_OUTLINE
 
 if TYPE_CHECKING:
     from pcb_film.document import FilmDocument
-    from pcb_film.gerber_load import Bounds, FilmLayer
+    from pcb_film.io.gerber_load import Bounds, FilmLayer
     from pcb_film.stack import BoardStack
 
 PAPER_FILL = QColor(255, 255, 255)

@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 from pcb_film.array import eligible_stack
 from pcb_film.document import FilmDocument
-from pcb_film.gerber_load import FilmLayer
+from pcb_film.io.gerber_load import FilmLayer
 from pcb_film.stack import BoardStack
 
 ROLE_STACK = Qt.ItemDataRole.UserRole

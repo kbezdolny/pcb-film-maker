@@ -8,7 +8,7 @@ from uuid import uuid4
 from gerbonara import ExcellonFile, GerberFile, Inch, MM
 from gerbonara.cam import FileSettings
 
-from pcb_film.roles import LayerRole, guess_role, looks_like_excellon
+from pcb_film.io.roles import LayerRole, guess_role, looks_like_excellon
 
 # KiCad: "; FORMAT={2:4/ absolute / metric / suppress trailing zeros}"
 _KICAD_DRILL_FORMAT = re.compile(

@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from pcb_film.gerber_load import Bounds, FilmLayer, bounds_size, load_layer, union_bounds
-from pcb_film.roles import LayerRole
+from pcb_film.io.gerber_load import Bounds, FilmLayer, bounds_size, load_layer, union_bounds
+from pcb_film.io.roles import LayerRole
 
 
 def clone_layer(layer: FilmLayer) -> FilmLayer:

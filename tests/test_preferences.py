@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-from pcb_film.recent import RecentEntry
+from pcb_film.io.recent import RecentEntry
 from pcb_film.ui.file_explorer import ROLE_LAYER
 from pcb_film.ui.settings_dialog import SettingsDialog
 

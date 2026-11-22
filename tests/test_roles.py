@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pcb_film.roles import LayerRole, guess_role, looks_like_excellon
+from pcb_film.io.roles import LayerRole, guess_role, looks_like_excellon
 
 
 def test_guess_kicad_names() -> None:

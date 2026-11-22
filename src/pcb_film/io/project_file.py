@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pcb_film.document import FilmDocument
-from pcb_film.gerber_load import FilmLayer, GerberLoadError, open_cam_bytes
+from pcb_film.io.gerber_load import FilmLayer, GerberLoadError, open_cam_bytes
 from pcb_film.page import PAPER_PRESETS, FilmPage
-from pcb_film.roles import LayerRole
+from pcb_film.io.roles import LayerRole
 from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 
 _MAGIC = b"PCBF"

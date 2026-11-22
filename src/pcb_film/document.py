@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from pcb_film.gerber_load import FilmLayer
+from pcb_film.io.gerber_load import FilmLayer
 from pcb_film.page import FilmPage
 from pcb_film.stack import BoardStack, clone_layer
 

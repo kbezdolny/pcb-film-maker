@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 
 from pcb_film.array import eligible_stack
 from pcb_film.document import FilmDocument
-from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
+from pcb_film.io.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
 from pcb_film.export.export import (
     FIT_TO_PAGE_REMINDER,
     ExportError,
@@ -61,7 +61,7 @@ from pcb_film.export.export_plan import (
 )
 from pcb_film.ui.array_dialog import ArrayDialog
 from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
-from pcb_film.gerber_load import GerberLoadError
+from pcb_film.io.gerber_load import GerberLoadError
 from pcb_film.page import (
     PAPER_PRESETS,
     PaperPreset,
@@ -70,8 +70,8 @@ from pcb_film.page import (
     length_to_display,
 )
 from pcb_film.settings.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
-from pcb_film.project_file import ProjectFileError, load_project, save_project
-from pcb_film.recent import RecentProjects
+from pcb_film.io.project_file import ProjectFileError, load_project, save_project
+from pcb_film.io.recent import RecentProjects
 from pcb_film.ui.file_explorer import FILE_NAME_PX, ROLE_STACK, FileExplorer, shorten_file_name
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas

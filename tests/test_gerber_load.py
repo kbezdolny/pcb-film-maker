@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from pcb_film.document import FilmDocument
-from pcb_film.gerber_load import load_layer
-from pcb_film.roles import LayerRole
+from pcb_film.io.gerber_load import load_layer
+from pcb_film.io.roles import LayerRole
 from pcb_film.stack import BoardStack
 
 

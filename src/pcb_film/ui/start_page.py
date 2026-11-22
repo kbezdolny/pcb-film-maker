@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pcb_film.recent import RecentEntry
+from pcb_film.io.recent import RecentEntry
 from pcb_film.ui.file_explorer import FILE_NAME_PX
 
 # The start column stays a narrow centered strip, not a full-width bar.

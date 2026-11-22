@@ -12,8 +12,8 @@ from pcb_film.app import StartupError, project_argument
 from pcb_film.document import FilmDocument
 from pcb_film.export.export import export_pdf
 from pcb_film.page import PAPER_PRESETS, PaperPreset, adopt_user_preset
-from pcb_film.project_file import ProjectFileError, load_project, save_project
-from pcb_film.roles import LayerRole
+from pcb_film.io.project_file import ProjectFileError, load_project, save_project
+from pcb_film.io.roles import LayerRole
 from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE
 from pcb_film.ui.main_window import MainWindow
 
@@ -159,7 +159,7 @@ def test_failed_replace_keeps_the_previous_file(qapp, tmp_path: Path, monkeypatc
     def boom(_source: str, _dest: str) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("pcb_film.project_file.os.replace", boom)
+    monkeypatch.setattr("pcb_film.io.project_file.os.replace", boom)
     with pytest.raises(OSError, match="disk full"):
         save_project(path, doc)
     assert path.read_bytes() == original
