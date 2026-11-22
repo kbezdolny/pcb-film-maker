@@ -14,6 +14,7 @@ from pcb_film.export import export_pdf
 from pcb_film.page import PAPER_PRESETS, PaperPreset, adopt_user_preset
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.roles import LayerRole
+from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE
 from pcb_film.ui.main_window import MainWindow
 
 
@@ -49,6 +50,7 @@ def test_round_trip_keeps_the_sheet_and_the_bytes(qapp, fixture_dir: Path, tmp_p
     board.show_name = False
     board.show_frame = False
     board.frame_width_mm = 1.25
+    board.frame_shape = FRAME_RECTANGLE
     board.show_crop_marks = False
     board.visible = False
     board.layers[0].visible = False
@@ -79,6 +81,8 @@ def test_round_trip_keeps_the_sheet_and_the_bytes(qapp, fixture_dir: Path, tmp_p
     assert restored.show_name is False
     assert restored.show_frame is False
     assert restored.frame_width_mm == 1.25
+    assert restored.frame_shape == FRAME_RECTANGLE
+    assert loaded.stacks[1].frame_shape == FRAME_OUTLINE
     assert restored.show_crop_marks is False
     assert restored.visible is False
     names = [layer.path.name for layer in restored.layers]
@@ -103,6 +107,10 @@ def test_round_trip_keeps_the_sheet_and_the_bytes(qapp, fixture_dir: Path, tmp_p
     fresh.replace_sheet(loaded.page, loaded.stacks, loaded.stack_serial)
     fresh.create_stack()
     assert fresh.stacks[-1].name == "Stack 5"
+
+    payload = _payload(path)
+    assert "frame_shape" not in payload["stacks"][0]
+    assert payload["stacks"][1]["frame_shape"] == FRAME_OUTLINE
 
 
 def test_clean_point_follows_undo(qapp) -> None:
@@ -471,6 +479,30 @@ def _sheet_with_layer(name: str, role: str, size: int) -> dict:
 
 # A draw with no unit makes both parsers give up, so the project refuses the file.
 _BROKEN_GERBER = b"%FSLAX24Y24*%\nG01*\nX0Y0D02*\nX100Y100D01*\nM02*\n"
+
+
+def test_a_sheet_saved_before_frame_shape_opens_as_a_rectangle(fixture_dir: Path, tmp_path: Path) -> None:
+    blob = (fixture_dir / "board-Edge_Cuts.gbr").read_bytes()
+    path = tmp_path / "old.pcbf"
+    path.write_bytes(_pack(_sheet_with_layer("board-Edge_Cuts.gbr", "Edge.Cuts", len(blob)), blob))
+    loaded = load_project(path)
+    assert loaded.stacks[0].frame_shape == FRAME_RECTANGLE
+
+
+def test_a_frame_shape_other_than_outline_is_refused(fixture_dir: Path, tmp_path: Path) -> None:
+    blob = (fixture_dir / "board-Edge_Cuts.gbr").read_bytes()
+    sheet = _sheet_with_layer("board-Edge_Cuts.gbr", "Edge.Cuts", len(blob))
+    sheet["stacks"][0]["frame_shape"] = "rectangle"
+    path = tmp_path / "bad.pcbf"
+    path.write_bytes(_pack(sheet, blob))
+    with pytest.raises(ProjectFileError, match="damaged"):
+        load_project(path)
+
+
+def _payload(path: Path) -> dict:
+    raw = path.read_bytes()
+    _magic, _version, length = struct.unpack_from("<4sHI", raw)
+    return json.loads(raw[10 : 10 + length])
 
 
 def _pack(payload: dict, blobs: bytes = b"") -> bytes:

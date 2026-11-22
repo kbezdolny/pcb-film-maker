@@ -20,7 +20,7 @@ from pcb_film.document import FilmDocument
 from pcb_film.gerber_load import FilmLayer, GerberLoadError, open_cam_bytes
 from pcb_film.page import PAPER_PRESETS, FilmPage
 from pcb_film.roles import LayerRole
-from pcb_film.stack import BoardStack
+from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 
 _MAGIC = b"PCBF"
 _VERSION = 1
@@ -45,6 +45,7 @@ _STACK_KEYS = frozenset(
         "layers",
     }
 )
+_STACK_KEYS_OUTLINE = _STACK_KEYS | {"frame_shape"}
 _LAYER_KEYS = frozenset({"name", "role", "visible", "invert", "bytes"})
 _PRESETS = frozenset({*PAPER_PRESETS, "Custom"})
 _ROLES = {role.value: role for role in LayerRole}
@@ -81,6 +82,7 @@ class _StackSpec:
     frame_width_mm: float
     show_crop_marks: bool
     visible: bool
+    frame_shape: str
     layers: tuple[_LayerSpec, ...]
 
 
@@ -164,6 +166,10 @@ def _encode(document: FilmDocument) -> bytes:
                 "layers": layers,
             }
         )
+        # A rectangle keeps today's keys, so an older build still opens the file.
+        # Outline is the one new field. An older build refuses a file that has it.
+        if stack.frame_shape == FRAME_OUTLINE:
+            stacks[-1]["frame_shape"] = FRAME_OUTLINE
     page = document.page
     # A user preset is this app's name for the rectangle. The file keeps Custom so an
     # older build, which only knows the built-in names, still opens at the same size.
@@ -202,7 +208,7 @@ def _read_payload(payload: object) -> tuple[FilmPage, tuple[_StackSpec, ...], li
     specs: list[_StackSpec] = []
     lengths: list[int] = []
     for item in root["stacks"]:
-        raw = _object(item, _STACK_KEYS)
+        raw, frame_shape = _stack_dict(item)
         layers: list[_LayerSpec] = []
         if not isinstance(raw["layers"], list):
             raise ProjectFileError("This project file is damaged.")
@@ -228,6 +234,7 @@ def _read_payload(payload: object) -> tuple[FilmPage, tuple[_StackSpec, ...], li
                 frame_width_mm=_number(raw["frame_width_mm"]),
                 show_crop_marks=_flag(raw["show_crop_marks"]),
                 visible=_flag(raw["visible"]),
+                frame_shape=frame_shape,
                 layers=tuple(layers),
             )
         )
@@ -283,6 +290,7 @@ def _build_stacks(specs: tuple[_StackSpec, ...], blobs: list[bytes]) -> list[Boa
                 frame_width_mm=spec.frame_width_mm,
                 show_crop_marks=spec.show_crop_marks,
                 visible=spec.visible,
+                frame_shape=spec.frame_shape,
             )
         )
     return stacks
@@ -295,6 +303,17 @@ def _next_serial(stacks: list[BoardStack]) -> int:
         if match is not None:
             highest = max(highest, int(match.group(1)))
     return highest + 1
+
+
+def _stack_dict(value: object) -> tuple[dict, str]:
+    if not isinstance(value, dict):
+        raise ProjectFileError("This project file is damaged.")
+    keys = set(value)
+    if keys == _STACK_KEYS:
+        return value, FRAME_RECTANGLE
+    if keys != _STACK_KEYS_OUTLINE or value.get("frame_shape") != FRAME_OUTLINE:
+        raise ProjectFileError("This project file is damaged.")
+    return value, FRAME_OUTLINE
 
 
 def _object(value: object, keys: frozenset[str]) -> dict:

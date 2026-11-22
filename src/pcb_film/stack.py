@@ -23,6 +23,12 @@ def _new_id() -> str:
     return uuid4().hex[:10]
 
 
+# Rectangle follows the crop box. Outline follows Edge.Cuts and is the factory choice.
+# A saved rectangle omits the field so an older build still opens the file.
+FRAME_RECTANGLE = "rectangle"
+FRAME_OUTLINE = "outline"
+
+
 @dataclass
 class BoardStack:
     name: str
@@ -35,6 +41,7 @@ class BoardStack:
     show_name: bool = True
     show_frame: bool = True
     frame_width_mm: float = 0.4
+    frame_shape: str = FRAME_OUTLINE
     show_crop_marks: bool = True
     visible: bool = True
 
@@ -50,6 +57,7 @@ class BoardStack:
             show_name=self.show_name,
             show_frame=self.show_frame,
             frame_width_mm=self.frame_width_mm,
+            frame_shape=self.frame_shape,
             show_crop_marks=self.show_crop_marks,
             visible=self.visible,
         )

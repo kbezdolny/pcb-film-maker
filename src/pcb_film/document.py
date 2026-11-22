@@ -336,6 +336,7 @@ class FilmDocument(QObject):
                 stack.show_name,
                 stack.show_frame,
                 stack.frame_width_mm,
+                stack.frame_shape,
                 stack.show_crop_marks,
                 stack.visible,
             )
@@ -380,6 +381,7 @@ class FilmDocument(QObject):
             show_name,
             show_frame,
             frame_width_mm,
+            frame_shape,
             show_crop_marks,
             stack_visible,
         ) in stacks:
@@ -396,6 +398,7 @@ class FilmDocument(QObject):
             stack.show_name = show_name
             stack.show_frame = show_frame
             stack.frame_width_mm = frame_width_mm
+            stack.frame_shape = frame_shape
             stack.show_crop_marks = show_crop_marks
             stack.visible = stack_visible
             restored.append(stack)
