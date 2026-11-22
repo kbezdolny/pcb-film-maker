@@ -1,0 +1,257 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+from PySide6.QtCore import QPointF
+from gerbonara.graphic_objects import Arc, Line, Region
+from gerbonara.rs274x import GerberFile
+from gerbonara.utils import MM
+
+from pcb_film.document import FilmDocument
+from pcb_film.gerber_load import FilmLayer
+from pcb_film.outline import offset_outward, outline_loops_local
+from pcb_film.render import outline_frame_path
+from pcb_film.roles import LayerRole
+from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
+from pcb_film.ui.main_window import MainWindow
+
+
+def _line(x1: float, y1: float, x2: float, y2: float) -> Line:
+    return Line(x1, y1, x2, y2, aperture=None, unit=MM)
+
+
+def _square(x: float, y: float, size: float) -> list[Line]:
+    x2, y2 = x + size, y + size
+    return [
+        _line(x, y, x2, y),
+        _line(x2, y, x2, y2),
+        _line(x2, y2, x, y2),
+        _line(x, y2, x, y),
+    ]
+
+
+def _stack(objects: list) -> BoardStack:
+    layer = FilmLayer(
+        path=Path("board-Edge_Cuts.gbr"),
+        role=LayerRole.EDGE_CUTS,
+        document=GerberFile(objects=objects),
+        source_bytes=b"",
+    )
+    return BoardStack(name="Board", layers=[layer], frame_shape=FRAME_OUTLINE)
+
+
+def _bounds(loop: tuple[tuple[float, float], ...]) -> tuple[float, float, float, float]:
+    xs = [point[0] for point in loop]
+    ys = [point[1] for point in loop]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def test_fixture_outline_follows_the_centerline(fixture_dir: Path) -> None:
+    document = FilmDocument()
+    stack = document.add_files([fixture_dir / "board-Edge_Cuts.gbr"])
+    loops = outline_loops_local(stack)
+    assert len(loops) == 1
+    left, top, right, bottom = _bounds(loops[0])
+    # The crop box includes the 0.05 mm pen. The centerline is inset by that.
+    assert abs(left - 0.05) < 1e-6
+    assert abs(top - 0.05) < 1e-6
+    assert abs(right - 40.05) < 1e-6
+    assert abs(bottom - 20.05) < 1e-6
+
+
+def test_open_edge_has_no_outline() -> None:
+    stack = _stack([_line(0, 0, 10, 0), _line(10, 0, 10, 10)])
+    assert outline_loops_local(stack) == ()
+
+
+def test_a_small_gap_still_closes_and_a_wider_one_does_not() -> None:
+    closed = _square(0, 0, 10)
+    closed[-1] = _line(0, 10, 0, 0.005)
+    assert len(outline_loops_local(_stack(closed))) == 1
+    opened = _square(0, 0, 10)
+    opened[-1] = _line(0, 10, 0, 0.02)
+    assert outline_loops_local(_stack(opened)) == ()
+
+
+def test_a_hole_is_left_bare_and_separate_boards_are_both_framed() -> None:
+    holed = _stack([*_square(0, 0, 20), *_square(5, 5, 10)])
+    loops = outline_loops_local(holed)
+    assert len(loops) == 1
+    _left, _top, right, bottom = _bounds(loops[0])
+    assert right > 15
+
+    pair = outline_loops_local(_stack([*_square(0, 0, 10), *_square(30, 0, 10)]))
+    assert len(pair) == 2
+
+
+def test_a_loop_that_crosses_itself_is_dropped_and_crossing_boards_both_stay() -> None:
+    bowtie = _stack(
+        [
+            _line(0, 0, 10, 0),
+            _line(10, 0, 0, 10),
+            _line(0, 10, 10, 10),
+            _line(10, 10, 0, 0),
+        ]
+    )
+    assert outline_loops_local(bowtie) == ()
+    crossing = outline_loops_local(_stack([*_square(0, 0, 10), *_square(5, 5, 10)]))
+    assert len(crossing) == 2
+
+
+def test_a_circle_and_an_arc_are_closed_outlines() -> None:
+    circle = outline_loops_local(_stack([Arc.from_circle(0, 0, 5, aperture=None)]))
+    assert len(circle) == 1
+    assert len(circle[0]) > 8
+
+    arc = Arc(10, 0, 12, 2, 0, 2, clockwise=False, aperture=None, unit=MM)
+    rounded = _stack(
+        [
+            _line(0, 0, 10, 0),
+            arc,
+            _line(12, 2, 12, 10),
+            _line(12, 10, 0, 10),
+            _line(0, 10, 0, 0),
+        ]
+    )
+    loops = outline_loops_local(rounded)
+    assert len(loops) == 1
+    assert len(loops[0]) > 6
+
+
+def test_a_filled_region_uses_its_boundary() -> None:
+    region = Region(outline=[(0, 0), (8, 0), (8, 4), (0, 4)], unit=MM)
+    loops = outline_loops_local(_stack([region]))
+    assert len(loops) == 1
+    left, top, right, bottom = _bounds(loops[0])
+    assert right - left == 8
+    assert bottom - top == 4
+
+
+def test_outline_stroke_stays_outside_the_centerline(qapp) -> None:
+    del qapp
+    stack = _stack(_square(0, 0, 10))
+    loops = outline_loops_local(stack)
+    band = outline_frame_path(loops, 0.4)
+    left, top, right, _bottom = _bounds(loops[0])
+    mid_x = (left + right) / 2.0
+    assert band.contains(QPointF(mid_x, top - 0.2))
+    assert not band.contains(QPointF(mid_x, top + 0.2))
+    assert not band.contains(QPointF(mid_x, top - 0.6))
+    # A right angle stays sharp: ink sits in the outside corner, not inside the board.
+    assert band.contains(QPointF(left - 0.15, top - 0.15))
+    assert not band.contains(QPointF(left + 0.15, top + 0.15))
+
+
+def test_shape_is_one_undo_and_copies_with_the_stack(qapp) -> None:
+    del qapp
+    document = FilmDocument()
+    stack = document.create_stack()
+    assert stack.frame_shape == FRAME_OUTLINE
+    document.remember()
+    stack.frame_shape = FRAME_RECTANGLE
+    assert document.undo()
+    assert stack.frame_shape == FRAME_OUTLINE
+    copy = stack.clone()
+    assert copy.frame_shape == FRAME_OUTLINE
+    copy.frame_shape = FRAME_RECTANGLE
+    assert stack.frame_shape == FRAME_OUTLINE
+
+
+def test_shape_applies_to_every_selected_stack_and_warns(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window.show()
+    copper = window.document.add_files([fixture_dir / "board-F_Cu.gbr"])
+    edge = window.document.add_files([fixture_dir / "board-Edge_Cuts.gbr"], new_stack=True)
+    window.document.select_stacks([copper.id, edge.id], primary_id=copper.id)
+    qapp.processEvents()
+
+    inspector = window.inspector
+    assert "shape apply" in inspector.group_hint.text()
+    assert inspector.frame_shape.currentData() == FRAME_OUTLINE
+    assert inspector.frame_note.isVisible()
+    assert inspector.frame_note.text() == "No closed outline. The frame is a rectangle."
+
+    inspector.frame_shape.setCurrentIndex(inspector.frame_shape.findData(FRAME_RECTANGLE))
+    assert copper.frame_shape == FRAME_RECTANGLE
+    assert edge.frame_shape == FRAME_RECTANGLE
+    assert not inspector.frame_note.isVisible()
+
+    window.document.select_stacks([edge.id])
+    qapp.processEvents()
+    inspector.frame_shape.setCurrentIndex(inspector.frame_shape.findData(FRAME_OUTLINE))
+    qapp.processEvents()
+    assert edge.frame_shape == FRAME_OUTLINE
+    assert not inspector.frame_note.isVisible()
+
+    edge.show_frame = False
+    window.document.notify_changed()
+    qapp.processEvents()
+    assert not inspector.frame_shape.isEnabled()
+    assert not inspector.frame_note.isVisible()
+
+    empty = window.document.create_stack()
+    qapp.processEvents()
+    assert empty.frame_shape == FRAME_OUTLINE
+    assert not inspector.frame_note.isVisible()
+    window.close()
+
+
+def test_hidden_edge_still_outlines_the_frame(fixture_dir: Path) -> None:
+    document = FilmDocument()
+    stack = document.add_files([fixture_dir / "board-Edge_Cuts.gbr"])
+    stack.layers[0].visible = False
+    assert len(outline_loops_local(stack)) == 1
+
+
+def test_an_arc_is_flattened_onto_the_centerline() -> None:
+    objects = [
+        _line(0, 0, 10, 0),
+        Arc(10, 0, 12, 2, 0, 2, clockwise=False, aperture=None, unit=MM),
+        _line(12, 2, 12, 10),
+        _line(12, 10, 0, 10),
+        _line(0, 10, 0, 0),
+    ]
+    stack = _stack(objects)
+    loops = outline_loops_local(stack)
+    assert len(loops) == 1
+    bounds = stack.edge_layer().bounds_mm()
+    # Midpoint of the quarter circle from (10, 0) to (12, 2) about (10, 2).
+    target = (10 + 2 * math.cos(math.radians(-45)), 2 + 2 * math.sin(math.radians(-45)))
+    local = (target[0] - bounds[0], bounds[3] - target[1])
+    nearest = min(math.dist(local, point) for point in loops[0])
+    assert nearest < 0.02
+
+
+def test_a_sharp_corner_stays_within_two_widths() -> None:
+    angle = math.radians(20)
+    loop = ((0.0, 0.0), (10.0, 0.0), (10.0 * math.cos(angle), 10.0 * math.sin(angle)))
+    width = 1.0
+    outer = offset_outward(loop, width)
+    assert outer
+    for point in outer:
+        assert min(math.dist(point, vertex) for vertex in loop) <= 2.0 * width + 1e-6
+
+
+def test_a_notch_is_framed_outside_the_board(qapp) -> None:
+    del qapp
+    # An L. The missing quadrant is outside the board, next to the inside corner.
+    loop = ((0.0, 0.0), (20.0, 0.0), (20.0, 8.0), (8.0, 8.0), (8.0, 20.0), (0.0, 20.0))
+    band = outline_frame_path((loop,), 0.4)
+    assert band.contains(QPointF(8.2, 8.2))
+    assert band.contains(QPointF(20.2, 4.0))
+    assert not band.contains(QPointF(7.5, 7.5))
+    assert not band.contains(QPointF(19.5, 4.0))
+
+
+def test_a_wide_frame_on_a_fine_outline_stays_small(qapp) -> None:
+    del qapp
+    count = 3000
+    loop = tuple(
+        (40.0 * math.cos(2.0 * math.pi * index / count), 40.0 * math.sin(2.0 * math.pi * index / count))
+        for index in range(count)
+    )
+    band = outline_frame_path((loop,), 4.0)
+    # The old centered-stroke boolean grew with every crossing. This stays one ring.
+    assert band.elementCount() < count * 4
