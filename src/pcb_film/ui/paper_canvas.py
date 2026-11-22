@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from pcb_film.align import GapGuide, SnapPull, Span, locked_delta, snap_move
+from pcb_film.geom.align import GapGuide, SnapPull, Span, locked_delta, snap_move
 from pcb_film.document import FilmDocument
 from pcb_film.page import MM_PER_INCH, length_to_display
 from pcb_film.render import (
@@ -33,7 +33,7 @@ from pcb_film.render import (
     stack_page_polygon,
     stack_page_transform,
 )
-from pcb_film.rotate import (
+from pcb_film.geom.rotate import (
     arrow_turn,
     corner_outward,
     group_center,
@@ -42,7 +42,7 @@ from pcb_film.rotate import (
     pointer_sweep,
     rotation_delta,
 )
-from pcb_film.rulers import RULER_PX, format_tick, is_major, minor_step
+from pcb_film.geom.rulers import RULER_PX, format_tick, is_major, minor_step
 from pcb_film.stack import BoardStack
 
 # Keep each cached image inside a size the raster engine can blit comfortably.
