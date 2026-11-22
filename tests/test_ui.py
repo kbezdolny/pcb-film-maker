@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.paint.render import paint_document
-from pcb_film.ui.file_explorer import (
+from pcb_film.ui.files.file_explorer import (
     ROLE_FOLDED,
     ROLE_LAYER,
     ROLE_SHOWN,

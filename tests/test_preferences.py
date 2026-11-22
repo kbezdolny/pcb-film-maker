@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from pcb_film.io.recent import RecentEntry
-from pcb_film.ui.file_explorer import ROLE_LAYER
+from pcb_film.ui.files.file_explorer import ROLE_LAYER
 from pcb_film.ui.settings.settings_dialog import SettingsDialog
 
 from pcb_film.sheet.page import PaperPreset
