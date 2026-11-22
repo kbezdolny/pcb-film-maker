@@ -296,9 +296,8 @@ def offset_outward(loop: Sequence[Point], width: float) -> tuple[Point, ...]:
 
     The join is the crossing of the two offset edges. A corner of 60° or wider
     stays sharp. A sharper one is cut flat, which keeps the new point within two
-    widths of the vertex. This is a plain walk around the loop: a boolean of a
-    centered stroke gets slow once the width is large enough to cross itself,
-    and the sheet repaints that frame on every mouse move.
+    widths of the vertex. This walks the loop once. A notch narrower than the
+    frame makes the result cross itself; the painter unions that crossing.
     """
     count = len(loop)
     if count < 3 or width <= 0.0:

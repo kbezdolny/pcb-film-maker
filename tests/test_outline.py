@@ -234,6 +234,43 @@ def test_a_sharp_corner_stays_within_two_widths() -> None:
         assert min(math.dist(point, vertex) for vertex in loop) <= 2.0 * width + 1e-6
 
 
+def test_a_wide_frame_stays_solid_where_it_crosses_itself(qapp) -> None:
+    del qapp
+    # A 2 mm slot. Each wall's 3 mm frame covers the slot and crosses the other
+    # wall. The overlap stays filled. The copper beside the slot stays clear.
+    slot = (
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 20.0),
+        (16.0, 20.0),
+        (16.0, 8.0),
+        (14.0, 8.0),
+        (14.0, 20.0),
+        (0.0, 20.0),
+    )
+    band = outline_frame_path((slot,), 3.0)
+    assert band.contains(QPointF(15.0, 12.0))
+    assert not band.contains(QPointF(13.0, 12.0))
+    assert not band.contains(QPointF(17.0, 12.0))
+    assert not band.contains(QPointF(5.0, 10.0))
+    assert band.contains(QPointF(-1.0, 10.0))
+
+    # A concave fillet tighter than the frame. The straight wall beside it is
+    # still covered; the overlap used to punch a white gap there.
+    radius = 1.5
+    center = 16.0 + radius
+    fillet = [(0.0, 0.0), (40.0, 0.0), (40.0, 16.0), (center, 16.0)]
+    steps = 48
+    for index in range(1, steps):
+        angle = -math.pi / 2.0 + (-math.pi - (-math.pi / 2.0)) * index / steps
+        fillet.append((center + radius * math.cos(angle), center + radius * math.sin(angle)))
+    fillet.extend([(16.0, 16.0 + radius), (16.0, 40.0), (0.0, 40.0)])
+    curved = outline_frame_path((tuple(fillet),), 4.0)
+    assert curved.contains(QPointF(18.0, 20.0))
+    assert not curved.contains(QPointF(14.0, 20.0))
+    assert not curved.contains(QPointF(22.0, 20.0))
+
+
 def test_a_notch_is_framed_outside_the_board(qapp) -> None:
     del qapp
     # An L. The missing quadrant is outside the board, next to the inside corner.

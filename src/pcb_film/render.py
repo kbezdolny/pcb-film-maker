@@ -395,20 +395,24 @@ def _frame_band(loop: Sequence[Point], width_mm: float) -> QPainterPath:
     found = _FRAME_BANDS.get(id(loop))
     if found is not None and found[0] is loop and found[1] == width_mm:
         return found[2]
-    path = QPainterPath()
-    path.setFillRule(Qt.FillRule.OddEvenFill)
     outer = offset_outward(loop, width_mm)
+    path = QPainterPath()
     if len(outer) >= 3:
-        # The outer polygon contains the centerline. Odd-even fills only the band,
-        # so the stroke does not cover copper.
-        path.moveTo(outer[0][0], outer[0][1])
+        # A wide frame crosses itself at a tight notch or fillet. Winding keeps
+        # that overlap solid; odd-even would leave a white gap. Subtracting the
+        # board clears any part of the crossing that landed on copper.
+        cover = QPainterPath()
+        cover.setFillRule(Qt.FillRule.WindingFill)
+        cover.moveTo(outer[0][0], outer[0][1])
         for x, y in outer[1:]:
-            path.lineTo(x, y)
-        path.closeSubpath()
-        path.moveTo(loop[0][0], loop[0][1])
+            cover.lineTo(x, y)
+        cover.closeSubpath()
+        board = QPainterPath()
+        board.moveTo(loop[0][0], loop[0][1])
         for x, y in loop[1:]:
-            path.lineTo(x, y)
-        path.closeSubpath()
+            board.lineTo(x, y)
+        board.closeSubpath()
+        path = cover.subtracted(board)
     if len(_FRAME_BANDS) > 128:
         _FRAME_BANDS.clear()
     _FRAME_BANDS[id(loop)] = (loop, width_mm, path)
