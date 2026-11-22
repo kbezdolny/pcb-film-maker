@@ -12,8 +12,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel
 
 from pcb_film.document import FilmDocument
-from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
-from pcb_film.export_plan import (
+from pcb_film.export.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
+from pcb_film.export.export_plan import (
     ExportSettings,
     content_bounds,
     export_file_names,

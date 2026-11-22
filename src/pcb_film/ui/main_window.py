@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
 from pcb_film.array import eligible_stack
 from pcb_film.document import FilmDocument
 from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
-from pcb_film.export import (
+from pcb_film.export.export import (
     FIT_TO_PAGE_REMINDER,
     ExportError,
     export_jpeg,
@@ -51,7 +51,7 @@ from pcb_film.export import (
     export_svg,
     print_document,
 )
-from pcb_film.export_plan import (
+from pcb_film.export.export_plan import (
     EXPORT_EXTENSIONS,
     ExportPlan,
     ExportSettings,

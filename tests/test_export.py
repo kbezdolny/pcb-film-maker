@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import QPointF, Qt
 
 from pcb_film.document import FilmDocument
-from pcb_film.export import export_pdf
+from pcb_film.export.export import export_pdf
 from pcb_film.page import PAPER_PRESETS
 from pcb_film.render import stack_page_polygon
 

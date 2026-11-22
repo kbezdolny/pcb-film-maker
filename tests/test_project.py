@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QToolBar, QWidget
 
 from pcb_film.app import StartupError, project_argument
 from pcb_film.document import FilmDocument
-from pcb_film.export import export_pdf
+from pcb_film.export.export import export_pdf
 from pcb_film.page import PAPER_PRESETS, PaperPreset, adopt_user_preset
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.roles import LayerRole

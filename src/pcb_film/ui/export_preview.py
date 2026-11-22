@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from pcb_film.document import FilmDocument
-from pcb_film.export_plan import ExportScene
+from pcb_film.export.export_plan import ExportScene
 from pcb_film.render import PAPER_FILL, paint_document, stack_page_polygon
 from pcb_film.stack import BoardStack
 

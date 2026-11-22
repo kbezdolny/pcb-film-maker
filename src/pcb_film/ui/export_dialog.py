@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from pcb_film.document import FilmDocument
-from pcb_film.export_plan import (
+from pcb_film.export.export_plan import (
     DPI_CHOICES,
     EXPORT_KINDS,
     ExportPlan,
