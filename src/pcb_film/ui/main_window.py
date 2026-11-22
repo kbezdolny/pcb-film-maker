@@ -76,7 +76,7 @@ from pcb_film.ui.file_explorer import FILE_NAME_PX, ROLE_STACK, FileExplorer, sh
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.paper_canvas import PaperCanvas
 from pcb_film.ui.pointing_hand import install_pointing_hand
-from pcb_film.ui.settings_dialog import SettingsDialog
+from pcb_film.ui.settings.settings_dialog import SettingsDialog
 from pcb_film.ui.start_page import StartPage
 
 PROJECT_FILTER = "PCB Film (*.pcbf)"

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from pcb_film.io.recent import RecentEntry
 from pcb_film.ui.file_explorer import ROLE_LAYER
-from pcb_film.ui.settings_dialog import SettingsDialog
+from pcb_film.ui.settings.settings_dialog import SettingsDialog
 
 from pcb_film.sheet.page import PaperPreset
 from pcb_film.settings.preferences import (
@@ -369,14 +369,14 @@ def test_removing_a_paper_preset_asks_first(qapp, monkeypatch: pytest.MonkeyPatc
     assert button.toolTip() == "Remove"
 
     monkeypatch.setattr(
-        "pcb_film.ui.settings_dialog.QMessageBox.question",
+        "pcb_film.ui.settings.settings_dialog.QMessageBox.question",
         lambda *_args, **_kwargs: QMessageBox.StandardButton.No,
     )
     button.click()
     assert [preset.id for preset in dialog._presets] == [preset_id]
 
     monkeypatch.setattr(
-        "pcb_film.ui.settings_dialog.QMessageBox.question",
+        "pcb_film.ui.settings.settings_dialog.QMessageBox.question",
         lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
     )
     button.click()
