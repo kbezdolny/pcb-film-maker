@@ -133,6 +133,7 @@ class Inspector(QWidget):
         self.frame_shape.currentIndexChanged.connect(self._apply_stack)
         self.frame_note = QLabel("No closed outline. The frame is a rectangle.")
         self.frame_note.setWordWrap(True)
+        self.frame_note.setStyleSheet("color: #c42828;")
         self.frame_note.hide()
         self.marks_check.stateChanged.connect(self._apply_stack)
         frame_row = QHBoxLayout()

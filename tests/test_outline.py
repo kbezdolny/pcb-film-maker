@@ -172,6 +172,7 @@ def test_shape_applies_to_every_selected_stack_and_warns(qapp, fixture_dir: Path
     assert inspector.frame_shape.currentData() == FRAME_OUTLINE
     assert inspector.frame_note.isVisible()
     assert inspector.frame_note.text() == "No closed outline. The frame is a rectangle."
+    assert inspector.frame_note.styleSheet() == "color: #c42828;"
 
     inspector.frame_shape.setCurrentIndex(inspector.frame_shape.findData(FRAME_RECTANGLE))
     assert copper.frame_shape == FRAME_RECTANGLE
