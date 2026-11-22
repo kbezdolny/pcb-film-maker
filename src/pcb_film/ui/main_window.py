@@ -74,7 +74,7 @@ from pcb_film.io.project_file import ProjectFileError, load_project, save_projec
 from pcb_film.io.recent import RecentProjects
 from pcb_film.ui.files.file_explorer import FILE_NAME_PX, ROLE_STACK, FileExplorer, shorten_file_name
 from pcb_film.ui.inspector import Inspector
-from pcb_film.ui.paper_canvas import PaperCanvas
+from pcb_film.ui.canvas.paper_canvas import PaperCanvas
 from pcb_film.ui.pointing_hand import install_pointing_hand
 from pcb_film.ui.settings.settings_dialog import SettingsDialog
 from pcb_film.ui.start_page import StartPage
