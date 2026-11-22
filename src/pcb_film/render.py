@@ -19,7 +19,9 @@ from PySide6.QtGui import (
 from gerbonara import MM
 from gerbonara.graphic_primitives import ArcPoly, Circle
 
+from pcb_film.outline import Point, offset_outward, outline_loops_local
 from pcb_film.roles import LayerRole
+from pcb_film.stack import FRAME_OUTLINE
 
 if TYPE_CHECKING:
     from pcb_film.document import FilmDocument
@@ -348,14 +350,18 @@ def paint_stack_overlays(painter: QPainter, stack: BoardStack) -> None:
     painter.setTransform(stack_page_transform(stack), True)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     if stack.show_frame:
-        pen = QPen(MARK_COLOR)
-        pen.setWidthF(max(0.05, stack.frame_width_mm))
-        pen.setCosmetic(False)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        # Stroke sits outside the artwork so a thick frame does not cover copper.
-        half = stack.frame_width_mm / 2.0
-        painter.drawRect(QRectF(-half, -half, width + stack.frame_width_mm, height + stack.frame_width_mm))
+        loops = outline_loops_local(stack) if stack.frame_shape == FRAME_OUTLINE else ()
+        if loops:
+            _paint_outline_frame(painter, loops, stack.frame_width_mm)
+        else:
+            pen = QPen(MARK_COLOR)
+            pen.setWidthF(max(0.05, stack.frame_width_mm))
+            pen.setCosmetic(False)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            # Stroke sits outside the artwork so a thick frame does not cover copper.
+            half = stack.frame_width_mm / 2.0
+            painter.drawRect(QRectF(-half, -half, width + stack.frame_width_mm, height + stack.frame_width_mm))
     if stack.show_crop_marks:
         _draw_crop_marks(painter, width, height)
     painter.restore()
@@ -366,6 +372,60 @@ def paint_stack_overlays(painter: QPainter, stack: BoardStack) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         _draw_stack_name(painter, stack.name, width, above_mm=_name_clearance_mm(stack))
         painter.restore()
+
+
+# The hairline repaints the sheet on every mouse move. The band depends only on
+# the loop and the width, so the path built for one of those stays for the next.
+_FRAME_BANDS: dict[int, tuple[tuple[Point, ...], float, QPainterPath]] = {}
+
+
+def outline_frame_path(loops: Sequence[Sequence[Point]], width_mm: float) -> QPainterPath:
+    """Filled band of ``width_mm`` outside each loop. The inner edge is the loop."""
+    pen = max(0.05, width_mm)
+    result = QPainterPath()
+    result.setFillRule(Qt.FillRule.OddEvenFill)
+    for loop in loops:
+        if len(loop) < 3:
+            continue
+        result.addPath(_frame_band(loop, pen))
+    return result
+
+
+def _frame_band(loop: Sequence[Point], width_mm: float) -> QPainterPath:
+    found = _FRAME_BANDS.get(id(loop))
+    if found is not None and found[0] is loop and found[1] == width_mm:
+        return found[2]
+    outer = offset_outward(loop, width_mm)
+    path = QPainterPath()
+    if len(outer) >= 3:
+        # A wide frame crosses itself at a tight notch or fillet. Winding keeps
+        # that overlap solid; odd-even would leave a white gap. Subtracting the
+        # board clears any part of the crossing that landed on copper.
+        cover = QPainterPath()
+        cover.setFillRule(Qt.FillRule.WindingFill)
+        cover.moveTo(outer[0][0], outer[0][1])
+        for x, y in outer[1:]:
+            cover.lineTo(x, y)
+        cover.closeSubpath()
+        board = QPainterPath()
+        board.moveTo(loop[0][0], loop[0][1])
+        for x, y in loop[1:]:
+            board.lineTo(x, y)
+        board.closeSubpath()
+        path = cover.subtracted(board)
+    if len(_FRAME_BANDS) > 128:
+        _FRAME_BANDS.clear()
+    _FRAME_BANDS[id(loop)] = (loop, width_mm, path)
+    return path
+
+
+def _paint_outline_frame(painter: QPainter, loops: Sequence[Sequence[Point]], width_mm: float) -> None:
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(MARK_COLOR)
+    # Each loop is its own fill. One combined odd-even path would knock a hole
+    # where two frames cross.
+    for loop in loops:
+        painter.drawPath(outline_frame_path((loop,), width_mm))
 
 
 def _name_clearance_mm(stack: BoardStack) -> float:

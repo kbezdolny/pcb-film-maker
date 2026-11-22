@@ -4,6 +4,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
@@ -58,8 +59,9 @@ class WrappingLabel(QLabel):
         return QSize(160, self.fontMetrics().lineSpacing())
 
 from pcb_film.document import FilmDocument
+from pcb_film.outline import outline_loops_local
 from pcb_film.page import length_from_display, length_to_display
-from pcb_film.stack import BoardStack
+from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 
 
 class Inspector(QWidget):
@@ -94,7 +96,7 @@ class Inspector(QWidget):
         place_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.group_hint = QLabel(
             "X, Y, and rotation shift every selected stack by the same amount. "
-            "Switches apply to all of them. The name is this stack."
+            "Switches, frame width, and shape apply to all of them. The name is this stack."
         )
         self.group_hint.setWordWrap(True)
         self.group_hint.hide()
@@ -125,6 +127,14 @@ class Inspector(QWidget):
         self.mirror_check.stateChanged.connect(self._apply_stack)
         self.frame_check.stateChanged.connect(self._apply_stack)
         self.frame_width_spin.valueChanged.connect(self._apply_stack)
+        self.frame_shape = QComboBox()
+        self.frame_shape.addItem("Rectangle", FRAME_RECTANGLE)
+        self.frame_shape.addItem("Outline", FRAME_OUTLINE)
+        self.frame_shape.currentIndexChanged.connect(self._apply_stack)
+        self.frame_note = QLabel("No closed outline. The frame is a rectangle.")
+        self.frame_note.setWordWrap(True)
+        self.frame_note.setStyleSheet("color: #c42828;")
+        self.frame_note.hide()
         self.marks_check.stateChanged.connect(self._apply_stack)
         frame_row = QHBoxLayout()
         frame_row.addWidget(self.frame_check)
@@ -137,6 +147,8 @@ class Inspector(QWidget):
         place_form.addRow("X", self.x_spin)
         place_form.addRow("Y", self.y_spin)
         place_form.addRow(frame_row)
+        place_form.addRow("Shape", self.frame_shape)
+        place_form.addRow(self.frame_note)
         place_form.addRow(self.marks_check)
         self.invert_files_button = QPushButton("Invert files")
         self.invert_files_button.clicked.connect(self._invert_files)
@@ -237,6 +249,8 @@ class Inspector(QWidget):
             self._show_flag(self.frame_check, [])
             self._show_flag(self.marks_check, [])
             self.frame_width_spin.setEnabled(False)
+            self.frame_shape.setEnabled(False)
+            self.frame_note.hide()
         else:
             self.stack_name.setText(stack.name)
             self._show_flag(self.stack_visible_check, [item.visible for item in stacks])
@@ -248,6 +262,10 @@ class Inspector(QWidget):
             self._show_flag(self.frame_check, [item.show_frame for item in stacks])
             self.frame_width_spin.setValue(length_to_display(stack.frame_width_mm, self._unit))
             self.frame_width_spin.setEnabled(stack.show_frame)
+            shape = self.frame_shape.findData(stack.frame_shape)
+            self.frame_shape.setCurrentIndex(shape if shape >= 0 else 0)
+            self.frame_shape.setEnabled(stack.show_frame)
+            self.frame_note.setVisible(self._outline_fallback(stack))
             self._show_flag(self.marks_check, [item.show_crop_marks for item in stacks])
         self._updating = False
 
@@ -311,10 +329,24 @@ class Inspector(QWidget):
         elif sender is self.frame_width_spin:
             for stack in stacks:
                 stack.frame_width_mm = self._length_mm(self.frame_width_spin.value())
+        elif sender is self.frame_shape:
+            shape = self.frame_shape.currentData()
+            if shape in (FRAME_RECTANGLE, FRAME_OUTLINE):
+                for stack in stacks:
+                    stack.frame_shape = shape
         elif sender is self.marks_check:
             for stack in stacks:
                 stack.show_crop_marks = self._box_on(self.marks_check)
         self.document.notify_changed()
+
+    def _outline_fallback(self, stack: BoardStack) -> bool:
+        """Outline was asked for, and this stack is drawing the rectangle instead."""
+        if not stack.show_frame or stack.frame_shape != FRAME_OUTLINE:
+            return False
+        width, height = stack.size_mm()
+        if width <= 0.0 or height <= 0.0:
+            return False
+        return not outline_loops_local(stack)
 
     def _box_on(self, box: QCheckBox) -> bool:
         # A half-checked box reports itself checked, so the state is what a click changed.
