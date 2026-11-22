@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.paint.render import layer_shapes, paint_selection, rasterize_stack_artwork
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def _local_color(image, bounds, gerber_x: float, gerber_y: float, ppm: float) -> QColor:

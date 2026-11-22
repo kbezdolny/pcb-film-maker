@@ -16,8 +16,8 @@ from pcb_film.export.export import ExportError, export_jpeg, export_png, export_
 from pcb_film.sheet.page import MM_PER_INCH
 from pcb_film.io.recent import RecentEntry, RecentProjects
 from pcb_film.geom.rulers import is_major, minor_step
-from pcb_film.ui.main_window import MainWindow
-from pcb_film.ui.start_page import StartPage
+from pcb_film.ui.window.main_window import MainWindow
+from pcb_film.ui.window.start_page import StartPage
 
 
 def _settings(tmp_path: Path) -> QSettings:
@@ -523,7 +523,7 @@ def test_mixed_drop_imports_nothing(qapp, fixture_dir: Path, tmp_path: Path, mon
     window._new_sheet()
     messages: list[tuple] = []
     monkeypatch.setattr(
-        "pcb_film.ui.main_window.QMessageBox.warning",
+        "pcb_film.ui.window.main_window.QMessageBox.warning",
         lambda *args, **kwargs: messages.append(args),
     )
     window._import_paths([tmp_path / "sheet.pcbf", fixture_dir / "board-F_Cu.gbr"])

@@ -18,7 +18,7 @@ from pcb_film.ui.files.file_explorer import (
     ROLE_SUFFIX,
     shorten_file_name,
 )
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def _px_per_mm(canvas) -> float:

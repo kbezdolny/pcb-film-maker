@@ -34,7 +34,7 @@ from pcb_film.settings.preferences import (
     normalize_chord,
     slot_error,
 )
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def test_each_theme_uses_its_background_and_readable_text(qapp) -> None:

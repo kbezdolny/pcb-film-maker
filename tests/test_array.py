@@ -13,7 +13,7 @@ from pcb_film.sheet.document import FilmDocument
 from pcb_film.paint.render import stack_page_polygon
 from pcb_film.sheet.stack import BoardStack
 from pcb_film.ui.array_dialog import ArrayDialog
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def _board(document: FilmDocument, fixture_dir: Path, *, x_mm: float, y_mm: float, name: str) -> BoardStack:

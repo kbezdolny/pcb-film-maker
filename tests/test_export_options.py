@@ -27,7 +27,7 @@ from pcb_film.sheet.page import MM_PER_INCH
 from pcb_film.paint.render import stack_drawing_bounds
 from pcb_film.sheet.stack import BoardStack
 from pcb_film.ui.export.export_dialog import ExportDialog, OutsideNameList
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def _board(document: FilmDocument, fixture_dir: Path, name: str | None = None):
@@ -289,7 +289,7 @@ def test_a_finished_export_is_remembered_and_a_cancelled_one_is_not(
         def plan(self):
             return plan_export(window.document)
 
-    monkeypatch.setattr("pcb_film.ui.main_window.ExportDialog", lambda *args, **kwargs: _Accepted())
+    monkeypatch.setattr("pcb_film.ui.window.main_window.ExportDialog", lambda *args, **kwargs: _Accepted())
     dest = tmp_path / "out.svg"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(dest), "SVG (*.svg)"))
     window._export()
