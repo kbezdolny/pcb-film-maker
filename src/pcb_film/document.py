@@ -228,6 +228,18 @@ class FilmDocument(QObject):
         """The sheet as it is now, so a preview can put it back."""
         return self._capture()
 
+    def snapshot_as_custom_page(self) -> tuple:
+        """This sheet's rectangle as Custom, for undoing a preset-size edit."""
+        page = self.page
+        preset, landscape = page.preset, page.landscape
+        page.preset = "Custom"
+        page.landscape = False
+        try:
+            return self._capture()
+        finally:
+            page.preset = preset
+            page.landscape = landscape
+
     def restore_snapshot(self, snap: tuple) -> None:
         """Put a snapshot back. This does not become an undo step."""
         self._apply(snap)
@@ -440,6 +452,18 @@ class FilmDocument(QObject):
         self.notify_structure()
         self.selection_changed.emit()
         return stack
+
+    def invert_selected_files(self) -> bool:
+        """Flip Invert on every file in the selected stacks. One undo restores the click."""
+        stacks = [stack for stack in self.selected_stacks() if stack.layers]
+        if not stacks:
+            return False
+        self.remember()
+        for stack in stacks:
+            for layer in stack.layers:
+                layer.invert = not layer.invert
+        self.notify_structure()
+        return True
 
     def nudge_selected_stacks(self, dx_mm: float, dy_mm: float) -> bool:
         """Move every selected stack by the same amount. Repeated nudges are one undo."""

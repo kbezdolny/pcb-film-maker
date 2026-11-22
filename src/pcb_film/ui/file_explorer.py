@@ -633,6 +633,9 @@ class FileExplorer(QWidget):
 
     def _stack_menu(self, menu: QMenu, *, fold: bool = True) -> None:
         self._visible_action(menu, self._selected_stack_visible(), self._set_stack_visible)
+        invert = menu.addAction("Invert files")
+        invert.setEnabled(any(stack.layers for stack in self.document.selected_stacks()))
+        invert.triggered.connect(self.document.invert_selected_files)
         stacks = self.document.selected_stacks()
         # Folding is a list control. A right-click on the board leaves it out.
         if fold:

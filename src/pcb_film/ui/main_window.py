@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
@@ -59,9 +60,15 @@ from pcb_film.export_plan import (
     sample_export_name,
 )
 from pcb_film.ui.array_dialog import ArrayDialog
-from pcb_film.ui.export_dialog import ExportDialog
+from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
 from pcb_film.gerber_load import GerberLoadError
-from pcb_film.page import PAPER_PRESETS, length_from_display, length_to_display
+from pcb_film.page import (
+    PAPER_PRESETS,
+    PaperPreset,
+    adopt_user_preset,
+    length_from_display,
+    length_to_display,
+)
 from pcb_film.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.recent import RecentProjects
@@ -473,6 +480,7 @@ class MainWindow(QMainWindow):
         self.width_spin.blockSignals(True)
         self.height_spin.blockSignals(True)
         self.landscape_check.blockSignals(True)
+        self._fill_preset_combo()
         self.preset_combo.setCurrentText(page.preset)
         self._configure_paper_spins()
         self.width_spin.setValue(length_to_display(page.width_mm, self._unit))
@@ -486,6 +494,14 @@ class MainWindow(QMainWindow):
         self.width_spin.blockSignals(False)
         self.height_spin.blockSignals(False)
         self.landscape_check.blockSignals(False)
+
+    def _fill_preset_combo(self) -> None:
+        names = [*PAPER_PRESETS.keys(), *[preset.name for preset in self._preferences.paper_presets], "Custom"]
+        current = [self.preset_combo.itemText(index) for index in range(self.preset_combo.count())]
+        if current == names:
+            return
+        self.preset_combo.clear()
+        self.preset_combo.addItems(names)
 
     def _configure_paper_spins(self) -> None:
         if self._unit == "in":
@@ -539,9 +555,12 @@ class MainWindow(QMainWindow):
             return
         self._preferences = dialog.draft.snapshot()
         self._preferences.save()
+        self._apply_paper_preset_edits(before.paper_presets, self._preferences.paper_presets)
         self._preview_settings(self._preferences.theme, self._preferences.backdrop, self._preferences.unit)
         self._apply_command_shortcuts()
         self._sync_sheet_actions(self._active is not None)
+        if self._active is not None:
+            self._sync_paper_controls()
 
     def _on_preset_changed(self, name: str) -> None:
         self.document.remember()
@@ -549,7 +568,7 @@ class MainWindow(QMainWindow):
             self.document.page.set_custom(self._paper_mm(self.width_spin), self._paper_mm(self.height_spin))
         else:
             self.document.page.landscape = self.landscape_check.isChecked()
-            self.document.page.apply_preset(name)
+            self.document.page.apply_preset(name, self._preferences.paper_presets)
         self._sync_paper_controls()
         self.document.notify_changed()
 
@@ -564,9 +583,37 @@ class MainWindow(QMainWindow):
         self.document.remember()
         self.document.page.landscape = checked
         if self.document.page.preset != "Custom":
-            self.document.page.apply_preset(self.document.page.preset)
+            self.document.page.apply_preset(self.document.page.preset, self._preferences.paper_presets)
         self._sync_paper_controls()
         self.document.notify_changed()
+
+    def _apply_paper_preset_edits(self, before: tuple[PaperPreset, ...], after: tuple[PaperPreset, ...]) -> None:
+        """Rename, resize, or drop presets on every open sheet. Size changes undo to Custom."""
+        previous = {preset.id: preset for preset in before}
+        current = {preset.id: preset for preset in after}
+        for sheet in self._sheets:
+            page = sheet.document.page
+            match = next((preset for preset in before if preset.name == page.preset), None)
+            if match is None:
+                continue
+            updated = current.get(match.id)
+            if updated is None:
+                page.preset = "Custom"
+                page.landscape = False
+                sheet.document.notify_changed()
+                continue
+            resized = (updated.width_mm, updated.height_mm) != (match.width_mm, match.height_mm)
+            if resized:
+                landscape = page.landscape
+                undo = sheet.document.snapshot_as_custom_page()
+                page.landscape = landscape
+                page.apply_preset(updated.name, after)
+                sheet.document.remember_snapshot(undo)
+                sheet.document.notify_changed()
+                continue
+            if updated.name != match.name:
+                page.preset = updated.name
+                sheet.document.notify_changed()
 
     def _add_files(self) -> None:
         paths, _filter = QFileDialog.getOpenFileNames(self, "Import Gerber / drill files", "", GERBER_FILTER)
@@ -626,6 +673,7 @@ class MainWindow(QMainWindow):
                     return True
         try:
             loaded = load_project(path)
+            adopt_user_preset(loaded.page, self._preferences.paper_presets)
         except (ProjectFileError, OSError) as exc:
             QMessageBox.warning(self, "Could not open", str(exc))
             return False
@@ -952,20 +1000,25 @@ class MainWindow(QMainWindow):
 
     def _confirm_outside(self, plan: ExportPlan) -> bool:
         """Warn about stacks left off the sheet. False means write nothing."""
-        names = "\n".join(stack.name for stack in plan.outside)
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
+        box = QDialog(self)
         box.setWindowTitle("Export")
-        box.setText("These stacks are outside the paper and will be skipped.")
+        layout = QVBoxLayout(box)
+        layout.addWidget(QLabel("These stacks are outside the paper and will be skipped."))
+        layout.addWidget(OutsideNameList([stack.name for stack in plan.outside]))
         if not plan.written:
-            box.setInformativeText(f"{names}\n\nNothing will be exported.")
+            layout.addWidget(QLabel("Nothing will be exported."))
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+            buttons.accepted.connect(box.accept)
+            layout.addWidget(buttons)
             box.exec()
             return False
-        box.setInformativeText(names)
-        continue_button = box.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-        return box.clickedButton() is continue_button
+        buttons = QDialogButtonBox()
+        buttons.addButton("Continue", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(box.accept)
+        buttons.rejected.connect(box.reject)
+        layout.addWidget(buttons)
+        return box.exec() == QDialog.DialogCode.Accepted
 
     def _choose_export_paths(self, token: str, settings: ExportSettings, plan: ExportPlan) -> list[Path]:
         extension = EXPORT_EXTENSIONS[settings.kind]

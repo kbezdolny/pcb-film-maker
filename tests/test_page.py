@@ -1,4 +1,14 @@
-from pcb_film.page import FilmPage, PAPER_PRESETS, length_from_display, length_to_display
+from pcb_film.page import (
+    PAPER_PRESETS,
+    FilmPage,
+    PaperPreset,
+    adopt_user_preset,
+    length_from_display,
+    length_to_display,
+    match_user_preset,
+    next_preset_name,
+    preset_name_error,
+)
 
 
 def test_a4_portrait() -> None:
@@ -30,6 +40,30 @@ def test_lengths_convert_between_mm_and_inches() -> None:
     assert length_to_display(25.4, "in") == 1.0
     assert length_from_display(1.0, "in") == 25.4
     assert abs(length_from_display(length_to_display(215.9, "in"), "in") - 215.9) < 1e-9
+
+
+def test_preset_names_and_rectangle_matching() -> None:
+    assert preset_name_error("  ", []) == "Enter a name."
+    assert preset_name_error("a4", []) == "That name is already used."
+    assert preset_name_error("Mine", ["mine"]) == "That name is already used."
+    assert preset_name_error("Mine", ["Mine"], ignore="Mine") is None
+    assert next_preset_name(["Preset 1"]) == "Preset 2"
+
+    wide = PaperPreset("a", "Wide", 300.0, 200.0)
+    tall = PaperPreset("b", "Tall", 200.0, 300.0)
+    again = PaperPreset("c", "Again", 200.0, 300.0)
+    assert match_user_preset(200.0, 300.0, (wide, tall, again)) == ("Tall", False)
+    assert match_user_preset(300.0, 200.0, (wide,)) == ("Wide", False)
+    assert match_user_preset(300.0, 200.0, (tall,)) == ("Tall", True)
+    assert match_user_preset(10.0, 10.0, (tall,)) is None
+
+    page = FilmPage()
+    page.set_custom(300.0, 200.0)
+    page.landscape = True
+    adopt_user_preset(page, (tall,))
+    assert page.preset == "Tall"
+    assert page.landscape is True
+    assert page.size_mm() == (300.0, 200.0)
 
 
 def test_custom_mm() -> None:

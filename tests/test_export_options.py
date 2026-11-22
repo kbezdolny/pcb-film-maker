@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QImageReader
-from PySide6.QtWidgets import QDialog, QFileDialog
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QFileDialog, QLabel
 
 from pcb_film.document import FilmDocument
 from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
@@ -25,7 +26,7 @@ from pcb_film.export_plan import (
 from pcb_film.page import MM_PER_INCH
 from pcb_film.render import stack_drawing_bounds
 from pcb_film.stack import BoardStack
-from pcb_film.ui.export_dialog import ExportDialog
+from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
 from pcb_film.ui.main_window import MainWindow
 
 
@@ -251,7 +252,7 @@ def test_dialog_follows_the_format_and_the_split(qapp, fixture_dir: Path) -> Non
     dialog.close()
 
 
-def test_outside_stacks_are_highlighted(qapp, fixture_dir: Path) -> None:
+def test_the_export_dialog_does_not_list_stacks_outside_the_paper(qapp, fixture_dir: Path) -> None:
     del qapp
     document = FilmDocument()
     document.page.set_custom(80.0, 60.0)
@@ -260,9 +261,8 @@ def test_outside_stacks_are_highlighted(qapp, fixture_dir: Path) -> None:
     board.y_mm = 5.0
     document.select(None)
     dialog = ExportDialog(document, "amp", ExportSettings())
-    assert "Hung" in dialog._outside.text()
-    assert "font-weight: 600" in dialog._outside_caption.styleSheet()
-    assert "background" in dialog._outside.styleSheet()
+    assert [label.text() for label in dialog.findChildren(QLabel)].count("Outside the paper") == 0
+    assert dialog.findChildren(OutsideNameList) == []
     dialog.close()
 
 
@@ -385,7 +385,6 @@ def test_whole_paper_preview_outlines_a_board_off_the_sheet(qapp, fixture_dir: P
 
 
 def test_dialog_pager_steps_through_stack_files(qapp, fixture_dir: Path) -> None:
-    del qapp
     document = FilmDocument()
     _place_pair(document, fixture_dir)
     dialog = ExportDialog(document, "amp", ExportSettings())
@@ -395,18 +394,48 @@ def test_dialog_pager_steps_through_stack_files(qapp, fixture_dir: Path) -> None
     assert dialog._prev.focusPolicy() == Qt.FocusPolicy.NoFocus
     dialog._per_stack.setChecked(True)
     assert not dialog._pager.isHidden()
-    assert dialog._page.text() == "1 / 2"
+    assert not dialog._slider.isHidden()
+    assert dialog._page.value() == 1
+    assert dialog._page_count.text() == "/ 2"
+    assert dialog._slider.value() == 0
+    assert dialog._page.keyboardTracking() is False
     assert dialog._page_file.text() == "amp_First.pdf"
     assert not dialog._prev.isEnabled()
     assert dialog._next.isEnabled()
     dialog._next.click()
-    assert dialog._page.text() == "2 / 2"
+    assert dialog._page.value() == 2
+    assert dialog._slider.value() == 1
     assert dialog._page_file.text() == "amp_Second.pdf"
     assert not dialog._next.isEnabled()
-    dialog._prev.click()
-    assert dialog._page.text() == "1 / 2"
+    dialog._slider.setValue(0)
+    assert dialog._page.value() == 1
+    assert dialog._page_file.text() == "amp_First.pdf"
+    dialog.show()
+    qapp.processEvents()
+    assert dialog._slider.y() < dialog._prev.y()
+    edit = dialog._page.lineEdit()
+    assert edit is not None
+    edit.setFocus()
+    edit.setText("2")
+    qapp.processEvents()
+    assert dialog._page.value() == 1
+    QTest.keyClick(edit, Qt.Key.Key_Return)
+    qapp.processEvents()
+    assert dialog._page.value() == 2
     assert dialog._file.text() == "amp_First.pdf"
     dialog.close()
+
+
+def test_outside_list_scrolls_past_six_names(qapp) -> None:
+    listing = OutsideNameList([f"Board-{index}-with-a-very-long-stack-name" for index in range(7)])
+    listing.resize(180, listing.height())
+    listing.show()
+    qapp.processEvents()
+    assert listing.names()[0].startswith("Board-0")
+    assert listing.count() == 7
+    assert listing.verticalScrollBar().maximum() > 0
+    assert listing.item(0).toolTip() == listing.names()[0]
+    listing.close()
 
 
 def test_a_split_that_fails_keeps_the_files_already_written(qapp, fixture_dir: Path, tmp_path: Path) -> None:

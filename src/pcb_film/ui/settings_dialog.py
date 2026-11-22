@@ -1,8 +1,9 @@
-"""The Settings dialog: theme, the margin around the sheet, units, nudge, and hotkeys."""
+"""The Settings dialog: one section at a time, each one able to scroll."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeyEvent
@@ -14,18 +15,36 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
+    QListWidget,
     QPushButton,
+    QMessageBox,
+    QScrollArea,
     QApplication,
+    QStackedWidget,
+    QToolButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from pcb_film.page import (
+    PAPER_MAX_MM,
+    PAPER_MIN_MM,
+    PAPER_PRESETS,
+    PaperPreset,
+    length_from_display,
+    length_to_display,
+    new_preset_id,
+    next_preset_name,
+    preset_name_error,
+)
 from pcb_film.preferences import (
     COMMANDS,
     FACTORY_BACKDROP,
@@ -47,6 +66,14 @@ from pcb_film.preferences import (
 
 _LISTENING = "Press a shortcut…"
 Preview = Callable[[str, str, str], None]
+
+
+@dataclass
+class _PresetDraft:
+    id: str
+    name: str
+    width_mm: float
+    height_mm: float
 
 
 class _ShortcutTable(QTableWidget):
@@ -85,13 +112,39 @@ class SettingsDialog(QDialog):
         self._listening: tuple[int, int] | None = None
         self._listen_text = ""
         self._shortcuts = {key: (pair[0], pair[1]) for key, pair in self.draft.shortcuts.items()}
+        self._presets = [
+            _PresetDraft(preset.id, preset.name, preset.width_mm, preset.height_mm)
+            for preset in self.draft.paper_presets
+        ]
+        self._preset_fields: dict[str, tuple[QLineEdit, QDoubleSpinBox, QDoubleSpinBox]] = {}
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(10)
-        root.addWidget(self._appearance())
-        root.addWidget(self._measurement())
-        root.addWidget(self._hotkeys(), 1)
+        root.setContentsMargins(0, 0, 0, 12)
+        root.setSpacing(0)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self._sections = QListWidget()
+        self._sections.setObjectName("SettingsSections")
+        self._sections.setFixedWidth(168)
+        self._sections.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._sections.setFrameShape(QFrame.Shape.NoFrame)
+        self._sections.setStyleSheet(
+            "QListWidget { background: palette(window); border: none;"
+            " border-right: 1px solid palette(mid); outline: none; padding: 6px 0; }"
+            "QListWidget::item { padding: 8px 16px; }"
+            "QListWidget::item:selected { background: palette(highlight); color: palette(highlighted-text); }"
+        )
+        self._stack = QStackedWidget()
+        self._add_section("Appearance", self._appearance(), scroll=True)
+        self._add_section("Sheet", self._sheet(), scroll=False)
+        self._add_section("Hotkeys", self._hotkeys(), scroll=False)
+        self._sections.currentRowChanged.connect(self._stack.setCurrentIndex)
+        self._sections.setCurrentRow(0)
+        body.addWidget(self._sections)
+        body.addWidget(self._stack, 1)
+        root.addLayout(body, 1)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -100,15 +153,50 @@ class SettingsDialog(QDialog):
         restore.clicked.connect(self._restore_defaults)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
-        self.resize(640, 720)
+        button_row = QHBoxLayout()
+        button_row.setContentsMargins(12, 10, 12, 0)
+        button_row.addWidget(buttons)
+        root.addLayout(button_row)
+        self.resize(760, 540)
+        self.setMinimumSize(640, 420)
+
+    def show_section(self, title: str) -> None:
+        """Bring one side entry forward. A failed OK uses this so the note is on screen."""
+        for row in range(self._sections.count()):
+            if self._sections.item(row).text() == title:
+                self._sections.setCurrentRow(row)
+                return
+
+    def _add_section(self, title: str, page: QWidget, *, scroll: bool) -> None:
+        self._sections.addItem(title)
+        if not scroll:
+            self._stack.addWidget(page)
+            return
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(page)
+        self._stack.addWidget(area)
+
+    def _page(self, title: str) -> tuple[QWidget, QVBoxLayout]:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(10)
+        heading = QLabel(title)
+        font = heading.font()
+        font.setBold(True)
+        font.setPointSize(font.pointSize() + 1)
+        heading.setFont(font)
+        layout.addWidget(heading)
+        return page, layout
 
     def listening(self) -> bool:
         return self._listening is not None
 
-    def _appearance(self) -> QGroupBox:
-        box = QGroupBox("Appearance")
-        layout = QVBoxLayout(box)
+    def _appearance(self) -> QWidget:
+        page, layout = self._page("Appearance")
         theme_row = QHBoxLayout()
         theme_row.setSpacing(8)
         theme_row.addWidget(QLabel("Theme"))
@@ -155,11 +243,13 @@ class SettingsDialog(QDialog):
         row.addWidget(reset)
         row.addStretch(1)
         layout.addLayout(row)
-        return box
+        layout.addStretch(1)
+        return page
 
-    def _measurement(self) -> QGroupBox:
-        box = QGroupBox("Measurement")
-        form = QFormLayout(box)
+    def _sheet(self) -> QWidget:
+        page, layout = self._page("Sheet")
+        measurement, measurement_layout = self._group("Measurement")
+        form = QFormLayout()
         self._unit = QComboBox()
         self._unit.setObjectName("SettingsUnit")
         self._unit.addItems(["mm", "in"])
@@ -170,7 +260,168 @@ class SettingsDialog(QDialog):
         self._fine = self._nudge_spin("NudgeFine", self.draft.nudge_fine_mm)
         form.addRow("Arrow", self._coarse)
         form.addRow("Shift+arrow", self._fine)
-        return box
+        measurement_layout.addLayout(form)
+        layout.addWidget(measurement)
+
+        paper, paper_layout = self._group("Paper presets")
+        self._paper_rows = QVBoxLayout()
+        host = QWidget()
+        host.setLayout(self._paper_rows)
+        scroll = QScrollArea()
+        scroll.setObjectName("PaperList")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(host)
+        scroll.setMinimumHeight(160)
+        paper_layout.addWidget(scroll, 1)
+        add = QPushButton("Add")
+        add.setObjectName("PaperAdd")
+        add.clicked.connect(self._add_preset)
+        paper_layout.addWidget(add)
+        self._paper_note = QLabel()
+        self._paper_note.setWordWrap(True)
+        paper_layout.addWidget(self._paper_note)
+        layout.addWidget(paper, 1)
+        self._rebuild_presets()
+        return page
+
+    def _group(self, title: str) -> tuple[QGroupBox, QVBoxLayout]:
+        box = QGroupBox(title)
+        layout = QVBoxLayout(box)
+        layout.setSpacing(8)
+        return box, layout
+
+    def _rebuild_presets(self) -> None:
+        while self._paper_rows.count():
+            item = self._paper_rows.takeAt(0)
+            widget = item.widget()
+            if widget is None:
+                continue
+            widget.blockSignals(True)
+            for child in widget.findChildren(QWidget):
+                child.blockSignals(True)
+            widget.deleteLater()
+        self._preset_fields = {}
+        for preset in self._presets:
+            self._paper_rows.addWidget(self._preset_row(preset))
+        self._paper_rows.addStretch(1)
+
+    def _preset_row(self, preset: _PresetDraft) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        name = QLineEdit(preset.name)
+        name.setObjectName(f"preset-name-{preset.id}")
+        name.editingFinished.connect(lambda preset_id=preset.id: self._commit_preset_name(preset_id))
+        width = self._paper_spin(preset.width_mm)
+        height = self._paper_spin(preset.height_mm)
+        width.valueChanged.connect(
+            lambda value, preset_id=preset.id: self._commit_preset_side(preset_id, "width_mm", value)
+        )
+        height.valueChanged.connect(
+            lambda value, preset_id=preset.id: self._commit_preset_side(preset_id, "height_mm", value)
+        )
+        delete = QToolButton()
+        delete.setObjectName(f"preset-delete-{preset.id}")
+        delete.setText("×")
+        delete.setAutoRaise(True)
+        delete.setToolTip("Remove")
+        delete.setAccessibleName("Remove")
+        delete.setCursor(Qt.CursorShape.PointingHandCursor)
+        delete.setStyleSheet(
+            "QToolButton { border: none; background: transparent; color: palette(placeholder-text);"
+            " font-size: 16px; padding: 0 4px; }"
+            "QToolButton:hover { color: palette(window-text); }"
+        )
+        delete.clicked.connect(lambda _checked=False, preset_id=preset.id: self._delete_preset(preset_id))
+        layout.addWidget(name, 1)
+        layout.addWidget(width)
+        layout.addWidget(height)
+        layout.addWidget(delete)
+        self._preset_fields[preset.id] = (name, width, height)
+        return row
+
+    def _paper_spin(self, millimetres: float) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        self._configure_paper_spin(spin)
+        spin.setValue(length_to_display(millimetres, self.draft.unit))
+        return spin
+
+    def _configure_paper_spin(self, spin: QDoubleSpinBox) -> None:
+        if self.draft.unit == "in":
+            low = length_to_display(PAPER_MIN_MM, "in")
+            high = length_to_display(PAPER_MAX_MM, "in")
+            spin.setRange(low, high)
+            spin.setDecimals(3)
+            spin.setSingleStep(0.1)
+            spin.setSuffix(" in")
+            return
+        spin.setRange(PAPER_MIN_MM, PAPER_MAX_MM)
+        spin.setDecimals(1)
+        spin.setSingleStep(1.0)
+        spin.setSuffix(" mm")
+
+    def _preset_by_id(self, preset_id: str) -> _PresetDraft | None:
+        for preset in self._presets:
+            if preset.id == preset_id:
+                return preset
+        return None
+
+    def _commit_preset_name(self, preset_id: str) -> None:
+        preset = self._preset_by_id(preset_id)
+        fields = self._preset_fields.get(preset_id)
+        if preset is None or fields is None:
+            return
+        error = preset_name_error(fields[0].text(), [item.name for item in self._presets], ignore=preset.name)
+        if error is not None:
+            self._paper_note.setText(error)
+            fields[0].setText(preset.name)
+            return
+        preset.name = fields[0].text().strip()
+        fields[0].setText(preset.name)
+        self._paper_note.clear()
+
+    def _commit_preset_side(self, preset_id: str, side: str, value: float) -> None:
+        preset = self._preset_by_id(preset_id)
+        if preset is None:
+            return
+        setattr(preset, side, length_from_display(value, self.draft.unit))
+
+    def _add_preset(self) -> None:
+        name = next_preset_name([preset.name for preset in self._presets])
+        width, height = PAPER_PRESETS["A4"]
+        self._presets.append(_PresetDraft(new_preset_id(), name, width, height))
+        self._paper_note.clear()
+        self._rebuild_presets()
+
+    def _delete_preset(self, preset_id: str) -> None:
+        preset = self._preset_by_id(preset_id)
+        if preset is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Remove preset",
+            f'Remove "{preset.name}"?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._presets = [item for item in self._presets if item.id != preset_id]
+        self._paper_note.clear()
+        self._rebuild_presets()
+
+    def _sync_preset_units(self) -> None:
+        for preset in self._presets:
+            fields = self._preset_fields.get(preset.id)
+            if fields is None:
+                continue
+            for spin, millimetres in ((fields[1], preset.width_mm), (fields[2], preset.height_mm)):
+                spin.blockSignals(True)
+                self._configure_paper_spin(spin)
+                spin.setValue(length_to_display(millimetres, self.draft.unit))
+                spin.blockSignals(False)
 
     def _nudge_spin(self, name: str, value: float) -> QDoubleSpinBox:
         spin = QDoubleSpinBox()
@@ -182,9 +433,8 @@ class SettingsDialog(QDialog):
         spin.setValue(value)
         return spin
 
-    def _hotkeys(self) -> QGroupBox:
-        box = QGroupBox("Hotkeys")
-        layout = QVBoxLayout(box)
+    def _hotkeys(self) -> QWidget:
+        page, layout = self._page("Hotkeys")
         self._table = _ShortcutTable(self)
         self._table.setObjectName("ShortcutTable")
         self._table.setHorizontalHeaderLabels(["Command", "Shortcut", "Alternate"])
@@ -196,6 +446,7 @@ class SettingsDialog(QDialog):
         self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self._table.cellClicked.connect(self._cell_clicked)
+        self._table.setMinimumHeight(240)
         self._fill_table()
         layout.addWidget(self._table, 1)
         reset_row = QHBoxLayout()
@@ -206,7 +457,7 @@ class SettingsDialog(QDialog):
         reset.clicked.connect(self._reset_shortcuts)
         reset_row.addWidget(reset)
         layout.addLayout(reset_row)
-        return box
+        return page
 
     def _fill_table(self) -> None:
         self.abandon_listen()
@@ -292,6 +543,7 @@ class SettingsDialog(QDialog):
 
     def _on_unit(self, unit: str) -> None:
         self.draft.unit = unit
+        self._sync_preset_units()
         self._preview()
 
     def _pick_backdrop(self) -> None:
@@ -338,6 +590,18 @@ class SettingsDialog(QDialog):
     def accept(self) -> None:  # noqa: N802
         # A slot that is still listening keeps the chord it had.
         self.abandon_listen()
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QLineEdit):
+            focused.clearFocus()
+        for preset in self._presets:
+            error = preset_name_error(preset.name, [item.name for item in self._presets], ignore=preset.name)
+            if error is not None:
+                self._paper_note.setText(error)
+                self.show_section("Sheet")
+                return
+        self.draft.paper_presets = tuple(
+            PaperPreset(preset.id, preset.name, preset.width_mm, preset.height_mm) for preset in self._presets
+        )
         self.draft.shortcuts = {key: (pair[0], pair[1]) for key, pair in self._shortcuts.items()}
         self.draft.nudge_coarse_mm = self._coarse.value()
         self.draft.nudge_fine_mm = self._fine.value()

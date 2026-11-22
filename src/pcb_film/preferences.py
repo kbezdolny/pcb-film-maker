@@ -12,6 +12,8 @@ from PySide6.QtCore import QEvent, QKeyCombination, QObject, QSettings, QTimer, 
 from PySide6.QtGui import QColor, QKeyEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QWidget
 
+from pcb_film.page import PaperPreset, paper_size_error, preset_name_error
+
 _KEY = "preferences/v1"
 # Qt stores Delete as Del, Escape as Esc, and Insert as Ins. The menu shows that same text.
 _PORTABLE = QKeySequence.SequenceFormat.PortableText
@@ -252,6 +254,34 @@ def _read_shortcuts(raw: object) -> dict[str, tuple[str, str]]:
     return built
 
 
+def _read_paper_presets(value: object) -> tuple[PaperPreset, ...]:
+    """Drop a row that is not a usable preset. The rest are kept in order."""
+    if not isinstance(value, list):
+        return ()
+    kept: list[PaperPreset] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        preset_id = item.get("id")
+        name = item.get("name")
+        width = item.get("width_mm")
+        height = item.get("height_mm")
+        if not isinstance(preset_id, str) or preset_id == "" or preset_id in seen:
+            continue
+        if not isinstance(name, str) or preset_name_error(name, [preset.name for preset in kept]) is not None:
+            continue
+        if isinstance(width, bool) or isinstance(height, bool):
+            continue
+        if not isinstance(width, (int, float)) or not isinstance(height, (int, float)):
+            continue
+        if paper_size_error(float(width), float(height)) is not None:
+            continue
+        seen.add(preset_id)
+        kept.append(PaperPreset(preset_id, name.strip(), float(width), float(height)))
+    return tuple(kept)
+
+
 @dataclass
 class Preferences:
     """The settings dialog and the window share one of these. It writes one JSON blob."""
@@ -262,6 +292,7 @@ class Preferences:
     nudge_coarse_mm: float
     nudge_fine_mm: float
     shortcuts: dict[str, tuple[str, str]]
+    paper_presets: tuple[PaperPreset, ...] = ()
     _store: QSettings | None = field(default=None, repr=False, compare=False)
 
     def snapshot(self) -> Preferences:
@@ -272,6 +303,7 @@ class Preferences:
             self.nudge_coarse_mm,
             self.nudge_fine_mm,
             {key: (pair[0], pair[1]) for key, pair in self.shortcuts.items()},
+            tuple(self.paper_presets),
             self._store,
         )
 
@@ -302,6 +334,15 @@ class Preferences:
             "nudge_coarse_mm": self.nudge_coarse_mm,
             "nudge_fine_mm": self.nudge_fine_mm,
             "shortcuts": {key: [pair[0], pair[1]] for key, pair in self.shortcuts.items()},
+            "paper_presets": [
+                {
+                    "id": preset.id,
+                    "name": preset.name,
+                    "width_mm": preset.width_mm,
+                    "height_mm": preset.height_mm,
+                }
+                for preset in self.paper_presets
+            ],
         }
         self._store.setValue(_KEY, json.dumps(payload))
         self._store.sync()
@@ -315,6 +356,7 @@ class Preferences:
             FACTORY_NUDGE_COARSE_MM,
             FACTORY_NUDGE_FINE_MM,
             factory_shortcuts(),
+            (),
             store,
         )
 
@@ -343,6 +385,7 @@ class Preferences:
             _clamp_nudge(payload.get("nudge_coarse_mm"), FACTORY_NUDGE_COARSE_MM),
             _clamp_nudge(payload.get("nudge_fine_mm"), FACTORY_NUDGE_FINE_MM),
             shortcuts,
+            _read_paper_presets(payload.get("paper_presets")),
             store,
         )
 
