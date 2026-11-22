@@ -69,7 +69,7 @@ from pcb_film.page import (
     length_from_display,
     length_to_display,
 )
-from pcb_film.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
+from pcb_film.settings.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
 from pcb_film.project_file import ProjectFileError, load_project, save_project
 from pcb_film.recent import RecentProjects
 from pcb_film.ui.file_explorer import FILE_NAME_PX, ROLE_STACK, FileExplorer, shorten_file_name

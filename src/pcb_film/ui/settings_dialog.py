@@ -45,7 +45,7 @@ from pcb_film.page import (
     next_preset_name,
     preset_name_error,
 )
-from pcb_film.preferences import (
+from pcb_film.settings.preferences import (
     COMMANDS,
     FACTORY_BACKDROP,
     FACTORY_NUDGE_COARSE_MM,
