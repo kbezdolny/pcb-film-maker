@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.io.gerber_load import load_layer
 from pcb_film.io.roles import LayerRole
-from pcb_film.stack import BoardStack
+from pcb_film.sheet.stack import BoardStack
 
 
 def test_load_copper_bounds(fixture_dir: Path) -> None:

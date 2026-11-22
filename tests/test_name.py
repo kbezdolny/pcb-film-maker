@@ -5,9 +5,9 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.render import name_band_mm, paint_stack_overlays
-from pcb_film.stack import BoardStack
+from pcb_film.sheet.stack import BoardStack
 
 
 def _ink_bounds_mm(stack: BoardStack, scale: float) -> QRectF | None:

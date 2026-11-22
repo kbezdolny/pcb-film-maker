@@ -11,7 +11,7 @@ from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel
 
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.export.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
 from pcb_film.export.export_plan import (
     ExportSettings,
@@ -23,9 +23,9 @@ from pcb_film.export.export_plan import (
     settings_after_format,
     settings_after_per_stack,
 )
-from pcb_film.page import MM_PER_INCH
+from pcb_film.sheet.page import MM_PER_INCH
 from pcb_film.render import stack_drawing_bounds
-from pcb_film.stack import BoardStack
+from pcb_film.sheet.stack import BoardStack
 from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
 from pcb_film.ui.main_window import MainWindow
 

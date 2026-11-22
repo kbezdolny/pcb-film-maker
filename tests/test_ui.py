@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QContextMenuEvent, QDragMoveEvent, QDropEvent,
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.render import paint_document
 from pcb_film.ui.file_explorer import (
     ROLE_FOLDED,

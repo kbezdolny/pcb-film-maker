@@ -9,12 +9,12 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QMessageBox, QToolBar, QWidget
 
 from pcb_film.app import StartupError, project_argument
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.export.export import export_pdf
-from pcb_film.page import PAPER_PRESETS, PaperPreset, adopt_user_preset
+from pcb_film.sheet.page import PAPER_PRESETS, PaperPreset, adopt_user_preset
 from pcb_film.io.project_file import ProjectFileError, load_project, save_project
 from pcb_film.io.roles import LayerRole
-from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE
+from pcb_film.sheet.stack import FRAME_OUTLINE, FRAME_RECTANGLE
 from pcb_film.ui.main_window import MainWindow
 
 

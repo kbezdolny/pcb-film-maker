@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pcb_film.page import (
+from pcb_film.sheet.page import (
     PAPER_MAX_MM,
     PAPER_MIN_MM,
     PAPER_PRESETS,

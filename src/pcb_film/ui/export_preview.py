@@ -8,10 +8,10 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.export.export_plan import ExportScene
 from pcb_film.render import PAPER_FILL, paint_document, stack_page_polygon
-from pcb_film.stack import BoardStack
+from pcb_film.sheet.stack import BoardStack
 
 # The sheet reads against the same ground the workspace uses around the paper.
 _GROUND = QColor(82, 86, 92)

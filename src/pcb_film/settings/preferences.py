@@ -12,7 +12,7 @@ from PySide6.QtCore import QEvent, QKeyCombination, QObject, QSettings, QTimer, 
 from PySide6.QtGui import QColor, QKeyEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QWidget
 
-from pcb_film.page import PaperPreset, paper_size_error, preset_name_error
+from pcb_film.sheet.page import PaperPreset, paper_size_error, preset_name_error
 
 _KEY = "preferences/v1"
 # Qt stores Delete as Del, Escape as Esc, and Insert as Ins. The menu shows that same text.

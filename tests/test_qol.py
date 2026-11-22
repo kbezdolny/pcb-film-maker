@@ -10,10 +10,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from pcb_film.geom.align import Span, locked_delta, snap_gaps, snap_move, snap_span
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.io.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
 from pcb_film.export.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
-from pcb_film.page import MM_PER_INCH
+from pcb_film.sheet.page import MM_PER_INCH
 from pcb_film.io.recent import RecentEntry, RecentProjects
 from pcb_film.geom.rulers import is_major, minor_step
 from pcb_film.ui.main_window import MainWindow

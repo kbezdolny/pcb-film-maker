@@ -12,9 +12,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from pcb_film.array import DEFAULT_GAP_MM, MAX_CELLS, ArrayEdit
-from pcb_film.document import FilmDocument
-from pcb_film.page import length_from_display, length_to_display
+from pcb_film.sheet.array import DEFAULT_GAP_MM, MAX_CELLS, ArrayEdit
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.sheet.page import length_from_display, length_to_display
 
 
 class ArrayDialog(QDialog):

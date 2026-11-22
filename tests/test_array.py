@@ -8,10 +8,10 @@ import pytest
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QDialog
 
-from pcb_film.array import ArrayEdit, tile_size
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.array import ArrayEdit, tile_size
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.render import stack_page_polygon
-from pcb_film.stack import BoardStack
+from pcb_film.sheet.stack import BoardStack
 from pcb_film.ui.array_dialog import ArrayDialog
 from pcb_film.ui.main_window import MainWindow
 

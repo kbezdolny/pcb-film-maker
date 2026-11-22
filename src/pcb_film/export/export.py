@@ -8,11 +8,11 @@ from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import QWidget
 
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.export.export_plan import DEFAULT_DPI, content_bounds, plan_export
-from pcb_film.page import MM_PER_INCH
+from pcb_film.sheet.page import MM_PER_INCH
 from pcb_film.render import paint_document
-from pcb_film.stack import BoardStack
+from pcb_film.sheet.stack import BoardStack
 
 PDF_DPI = DEFAULT_DPI
 JPEG_QUALITY = 95

@@ -20,7 +20,7 @@ from gerbonara.utils import approximate_arc
 
 if TYPE_CHECKING:
     from pcb_film.io.gerber_load import Bounds, FilmLayer
-    from pcb_film.stack import BoardStack
+    from pcb_film.sheet.stack import BoardStack
 
 Point = tuple[float, float]
 

@@ -58,10 +58,10 @@ class WrappingLabel(QLabel):
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(160, self.fontMetrics().lineSpacing())
 
-from pcb_film.document import FilmDocument
+from pcb_film.sheet.document import FilmDocument
 from pcb_film.outline import outline_loops_local
-from pcb_film.page import length_from_display, length_to_display
-from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
+from pcb_film.sheet.page import length_from_display, length_to_display
+from pcb_film.sheet.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 
 
 class Inspector(QWidget):
