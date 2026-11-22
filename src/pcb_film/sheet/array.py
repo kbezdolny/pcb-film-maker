@@ -8,7 +8,7 @@ uses: the crop rectangle after rotation, not the frame, the name, or the crop ma
 from __future__ import annotations
 
 from pcb_film.sheet.document import FilmDocument
-from pcb_film.render import stack_page_polygon
+from pcb_film.paint.render import stack_page_polygon
 from pcb_film.sheet.stack import BoardStack
 
 MAX_CELLS = 100

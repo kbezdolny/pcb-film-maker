@@ -59,7 +59,7 @@ class WrappingLabel(QLabel):
         return QSize(160, self.fontMetrics().lineSpacing())
 
 from pcb_film.sheet.document import FilmDocument
-from pcb_film.outline import outline_loops_local
+from pcb_film.paint.outline import outline_loops_local
 from pcb_film.sheet.page import length_from_display, length_to_display
 from pcb_film.sheet.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 

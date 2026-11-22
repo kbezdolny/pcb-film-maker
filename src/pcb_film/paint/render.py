@@ -19,7 +19,7 @@ from PySide6.QtGui import (
 from gerbonara import MM
 from gerbonara.graphic_primitives import ArcPoly, Circle
 
-from pcb_film.outline import Point, offset_outward, outline_loops_local
+from pcb_film.paint.outline import Point, offset_outward, outline_loops_local
 from pcb_film.io.roles import LayerRole
 from pcb_film.sheet.stack import FRAME_OUTLINE
 

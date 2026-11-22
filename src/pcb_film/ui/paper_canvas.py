@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QWidget
 from pcb_film.geom.align import GapGuide, SnapPull, Span, locked_delta, snap_move
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.sheet.page import MM_PER_INCH, length_to_display
-from pcb_film.render import (
+from pcb_film.paint.render import (
     PAGE_BACKDROP,
     STACK_HIGHLIGHT,
     paint_document,

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.export.export_plan import ExportScene
-from pcb_film.render import PAPER_FILL, paint_document, stack_page_polygon
+from pcb_film.paint.render import PAPER_FILL, paint_document, stack_page_polygon
 from pcb_film.sheet.stack import BoardStack
 
 # The sheet reads against the same ground the workspace uses around the paper.

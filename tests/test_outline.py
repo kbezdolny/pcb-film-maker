@@ -10,8 +10,8 @@ from gerbonara.utils import MM
 
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.io.gerber_load import FilmLayer
-from pcb_film.outline import offset_outward, outline_loops_local
-from pcb_film.render import outline_frame_path
+from pcb_film.paint.outline import offset_outward, outline_loops_local
+from pcb_film.paint.render import outline_frame_path
 from pcb_film.io.roles import LayerRole
 from pcb_film.sheet.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 from pcb_film.ui.main_window import MainWindow

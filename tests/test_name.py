@@ -6,7 +6,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 
 from pcb_film.sheet.document import FilmDocument
-from pcb_film.render import name_band_mm, paint_stack_overlays
+from pcb_film.paint.render import name_band_mm, paint_stack_overlays
 from pcb_film.sheet.stack import BoardStack
 
 
