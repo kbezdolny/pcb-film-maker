@@ -44,20 +44,22 @@ from pcb_film.sheet.page import (
     paper_spin_limits,
     preset_name_error,
 )
-from pcb_film.settings.preferences import (
+from pcb_film.settings.chords import (
     COMMANDS,
-    FACTORY_NUDGE_COARSE_MM,
-    FACTORY_NUDGE_FINE_MM,
-    FACTORY_UNIT,
-    NUDGE_MAX_MM,
-    NUDGE_MIN_MM,
     Command,
-    Preferences,
     display_chord,
     factory_shortcuts,
     normalize_chord,
     portable_chord,
     slot_error,
+)
+from pcb_film.settings.preferences import (
+    FACTORY_NUDGE_COARSE_MM,
+    FACTORY_NUDGE_FINE_MM,
+    FACTORY_UNIT,
+    NUDGE_MAX_MM,
+    NUDGE_MIN_MM,
+    Preferences,
 )
 from pcb_film.settings.theme import FACTORY_BACKDROP, FACTORY_THEME, THEMES
 

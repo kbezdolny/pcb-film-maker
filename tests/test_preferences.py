@@ -25,12 +25,8 @@ from pcb_film.ui.files.layer_list import ROLE_LAYER
 from pcb_film.ui.settings.settings_dialog import SettingsDialog
 
 from pcb_film.sheet.page import PaperPreset
-from pcb_film.settings.preferences import (
-    Preferences,
-    factory_shortcuts,
-    normalize_chord,
-    slot_error,
-)
+from pcb_film.settings.chords import factory_shortcuts, normalize_chord, slot_error
+from pcb_film.settings.preferences import Preferences
 from pcb_film.settings.theme import FACTORY_BACKDROP, THEMES, apply_theme
 from pcb_film.ui.window.main_window import MainWindow
 
