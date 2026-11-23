@@ -74,7 +74,8 @@ from pcb_film.sheet.page import (
 from pcb_film.settings.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
 from pcb_film.io.project_file import ProjectFileError, load_project, save_project
 from pcb_film.io.recent import RecentProjects
-from pcb_film.ui.files.file_explorer import FILE_NAME_PX, ROLE_STACK, FileExplorer, shorten_file_name
+from pcb_film.ui.files.file_explorer import FileExplorer
+from pcb_film.ui.files.layer_list import FILE_NAME_PX, ROLE_STACK, shorten_file_name
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.canvas.paper_canvas import PaperCanvas
 from pcb_film.ui.window.pointing_hand import install_pointing_hand
