@@ -69,6 +69,7 @@ from pcb_film.sheet.page import (
     adopt_user_preset,
     length_from_display,
     length_to_display,
+    paper_spin_limits,
 )
 from pcb_film.settings.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
 from pcb_film.io.project_file import ProjectFileError, load_project, save_project
@@ -448,11 +449,7 @@ class MainWindow(QMainWindow):
 
         self.width_spin = QDoubleSpinBox()
         self.height_spin = QDoubleSpinBox()
-        for spin in (self.width_spin, self.height_spin):
-            spin.setRange(10.0, 2000.0)
-            spin.setSuffix(" mm")
-            spin.setDecimals(1)
-            spin.setSingleStep(1.0)
+        self._configure_paper_spins()
         self.width_spin.valueChanged.connect(self._on_custom_size)
         self.height_spin.valueChanged.connect(self._on_custom_size)
         bar.addWidget(QLabel(" W "))
@@ -505,11 +502,7 @@ class MainWindow(QMainWindow):
         self.preset_combo.addItems(names)
 
     def _configure_paper_spins(self) -> None:
-        if self._unit == "in":
-            limits = (length_to_display(10.0, "in"), length_to_display(2000.0, "in"), 3, 0.1, " in")
-        else:
-            limits = (10.0, 2000.0, 1, 1.0, " mm")
-        low, high, decimals, step, suffix = limits
+        low, high, decimals, step, suffix = paper_spin_limits(self._unit)
         for spin in (self.width_spin, self.height_spin):
             spin.setRange(low, high)
             spin.setDecimals(decimals)

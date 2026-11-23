@@ -35,14 +35,13 @@ from PySide6.QtWidgets import (
 )
 
 from pcb_film.sheet.page import (
-    PAPER_MAX_MM,
-    PAPER_MIN_MM,
     PAPER_PRESETS,
     PaperPreset,
     length_from_display,
     length_to_display,
     new_preset_id,
     next_preset_name,
+    paper_spin_limits,
     preset_name_error,
 )
 from pcb_film.settings.preferences import (
@@ -349,18 +348,11 @@ class SettingsDialog(QDialog):
         return spin
 
     def _configure_paper_spin(self, spin: QDoubleSpinBox) -> None:
-        if self.draft.unit == "in":
-            low = length_to_display(PAPER_MIN_MM, "in")
-            high = length_to_display(PAPER_MAX_MM, "in")
-            spin.setRange(low, high)
-            spin.setDecimals(3)
-            spin.setSingleStep(0.1)
-            spin.setSuffix(" in")
-            return
-        spin.setRange(PAPER_MIN_MM, PAPER_MAX_MM)
-        spin.setDecimals(1)
-        spin.setSingleStep(1.0)
-        spin.setSuffix(" mm")
+        low, high, decimals, step, suffix = paper_spin_limits(self.draft.unit)
+        spin.setRange(low, high)
+        spin.setDecimals(decimals)
+        spin.setSingleStep(step)
+        spin.setSuffix(suffix)
 
     def _preset_by_id(self, preset_id: str) -> _PresetDraft | None:
         for preset in self._presets:

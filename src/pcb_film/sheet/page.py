@@ -117,6 +117,19 @@ def length_from_display(value: float, unit: str) -> float:
     return value
 
 
+def paper_spin_limits(unit: str) -> tuple[float, float, int, float, str]:
+    """Range, decimals, step, and suffix for a paper box. The stored size stays in millimetres."""
+    if unit == "in":
+        return (
+            length_to_display(PAPER_MIN_MM, "in"),
+            length_to_display(PAPER_MAX_MM, "in"),
+            3,
+            0.1,
+            " in",
+        )
+    return (PAPER_MIN_MM, PAPER_MAX_MM, 1, 1.0, " mm")
+
+
 @dataclass
 class FilmPage:
     preset: str = DEFAULT_PRESET
