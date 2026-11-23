@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QKeyEvent
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QColorDialog,
@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -25,22 +24,11 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QApplication,
     QStackedWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from pcb_film.sheet.page import PaperPreset, preset_name_error
-from pcb_film.settings.chords import (
-    COMMANDS,
-    Command,
-    display_chord,
-    factory_shortcuts,
-    normalize_chord,
-    portable_chord,
-    slot_error,
-)
 from pcb_film.settings.preferences import (
     FACTORY_NUDGE_COARSE_MM,
     FACTORY_NUDGE_FINE_MM,
@@ -50,36 +38,10 @@ from pcb_film.settings.preferences import (
     Preferences,
 )
 from pcb_film.settings.theme import FACTORY_BACKDROP, FACTORY_THEME, THEMES
+from pcb_film.ui.settings.hotkey_table import HotkeyTable
 from pcb_film.ui.settings.paper_presets import PaperPresetList
 
-_LISTENING = "Press a shortcut…"
 Preview = Callable[[str, str, str], None]
-
-
-class _ShortcutTable(QTableWidget):
-    """Arrow keys move the cell, until a cell is listening and the next key is the chord."""
-
-    def __init__(self, owner: SettingsDialog) -> None:
-        super().__init__(len(COMMANDS), 3, owner)
-        self._owner = owner
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        if self._owner.listening():
-            self._owner.take_chord(event)
-            return
-        # Escape closes the dialog. A listening slot stores Escape instead, above.
-        if event.key() == Qt.Key.Key_Escape and not event.modifiers():
-            self._owner.reject()
-            return
-        super().keyPressEvent(event)
-
-    def focusOutEvent(self, event) -> None:  # noqa: ANN001, N802
-        # Clicking a cell keeps focus inside this table. OK and the other groups do not.
-        focused = QApplication.focusWidget()
-        inside = focused is not None and (focused is self or self.isAncestorOf(focused))
-        if not inside:
-            self._owner.abandon_listen()
-        super().focusOutEvent(event)
 
 
 class SettingsDialog(QDialog):
@@ -89,9 +51,6 @@ class SettingsDialog(QDialog):
         self.setObjectName("SettingsDialog")
         self.draft = preferences.snapshot()
         self._on_preview = on_preview
-        self._listening: tuple[int, int] | None = None
-        self._listen_text = ""
-        self._shortcuts = {key: (pair[0], pair[1]) for key, pair in self.draft.shortcuts.items()}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 12)
@@ -166,9 +125,6 @@ class SettingsDialog(QDialog):
         heading.setFont(font)
         layout.addWidget(heading)
         return page, layout
-
-    def listening(self) -> bool:
-        return self._listening is not None
 
     def _appearance(self) -> QWidget:
         page, layout = self._page("Appearance")
@@ -268,105 +224,20 @@ class SettingsDialog(QDialog):
 
     def _hotkeys(self) -> QWidget:
         page, layout = self._page("Hotkeys")
-        self._table = _ShortcutTable(self)
-        self._table.setObjectName("ShortcutTable")
-        self._table.setHorizontalHeaderLabels(["Command", "Shortcut", "Alternate"])
-        self._table.verticalHeader().setVisible(False)
-        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectItems)
-        self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self._table.cellClicked.connect(self._cell_clicked)
-        self._table.setMinimumHeight(240)
-        self._fill_table()
-        layout.addWidget(self._table, 1)
-        reset_row = QHBoxLayout()
-        reset_row.addStretch(1)
-        reset = QPushButton("Reset")
-        reset.setObjectName("ShortcutReset")
-        reset.setCursor(Qt.CursorShape.PointingHandCursor)
-        reset.clicked.connect(self._reset_shortcuts)
-        reset_row.addWidget(reset)
-        layout.addLayout(reset_row)
+        self._hotkey_table = HotkeyTable(self.draft.shortcuts)
+        self._table = self._hotkey_table.table
+        layout.addWidget(self._hotkey_table, 1)
         return page
 
-    def _fill_table(self) -> None:
-        self.abandon_listen()
-        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-        for row, command in enumerate(COMMANDS):
-            label = QTableWidgetItem(command.label)
-            label.setFlags(flags)
-            self._table.setItem(row, 0, label)
-            pair = self._shortcuts.get(command.id, ("", ""))
-            for column, text in enumerate(pair, start=1):
-                item = QTableWidgetItem(display_chord(text))
-                item.setFlags(flags)
-                self._table.setItem(row, column, item)
-            self._table.resizeRowToContents(row)
+    @property
+    def _shortcuts(self):
+        return self._hotkey_table.shortcuts
 
-    def _cell_clicked(self, row: int, column: int) -> None:
-        if column == 0:
-            self.abandon_listen()
-            return
-        self._begin_listen(row, column)
-
-    def _begin_listen(self, row: int, column: int) -> None:
-        if self._listening == (row, column):
-            return
-        self.abandon_listen()
-        item = self._table.item(row, column)
-        self._listen_text = item.text()
-        self._listening = (row, column)
-        item.setText(_LISTENING)
+    def listening(self) -> bool:
+        return self._hotkey_table.listening()
 
     def abandon_listen(self) -> None:
-        if self._listening is None:
-            return
-        row, column = self._listening
-        self._table.item(row, column).setText(self._listen_text)
-        self._listening = None
-
-    def take_chord(self, event: QKeyEvent) -> None:
-        if self._listening is None or event.isAutoRepeat():
-            return
-        event.accept()
-        chord = portable_chord(event)
-        if not chord:
-            return
-        row, column = self._listening
-        command = COMMANDS[row]
-        slot = "primary" if column == 1 else "alternate"
-        if chord == normalize_chord("Backspace"):
-            self._store_slot(command, slot, "")
-            self._listening = None
-            self._set_note(row, "")
-            return
-        error = slot_error(command.id, slot, chord, self._shortcuts)
-        if error is not None:
-            self.abandon_listen()
-            self._set_note(row, error)
-            return
-        self._store_slot(command, slot, chord)
-        self._listening = None
-        self._set_note(row, "")
-
-    def _store_slot(self, command: Command, slot: str, chord: str) -> None:
-        primary, alternate = self._shortcuts.get(command.id, ("", ""))
-        if slot == "primary":
-            primary = chord
-        else:
-            alternate = chord
-        self._shortcuts[command.id] = (primary, alternate)
-        column = 1 if slot == "primary" else 2
-        row = COMMANDS.index(command)
-        self._table.item(row, column).setText(display_chord(chord))
-
-    def _set_note(self, row: int, note: str) -> None:
-        label = COMMANDS[row].label
-        self._table.item(row, 0).setText(f"{label}\n{note}" if note else label)
-        self._table.resizeRowToContents(row)
+        self._hotkey_table.abandon_listen()
 
     def _on_theme(self, theme_id: str, checked: bool) -> None:
         if not checked:
@@ -399,8 +270,7 @@ class SettingsDialog(QDialog):
         )
 
     def _reset_shortcuts(self) -> None:
-        self._shortcuts = factory_shortcuts()
-        self._fill_table()
+        self._hotkey_table.reset()
 
     def _restore_defaults(self) -> None:
         self.draft.theme = FACTORY_THEME
