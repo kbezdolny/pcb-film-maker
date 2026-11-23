@@ -363,14 +363,14 @@ def test_removing_a_paper_preset_asks_first(qapp, monkeypatch: pytest.MonkeyPatc
     assert button.toolTip() == "Remove"
 
     monkeypatch.setattr(
-        "pcb_film.ui.settings.settings_dialog.QMessageBox.question",
+        "pcb_film.ui.settings.paper_presets.QMessageBox.question",
         lambda *_args, **_kwargs: QMessageBox.StandardButton.No,
     )
     button.click()
     assert [preset.id for preset in dialog._presets] == [preset_id]
 
     monkeypatch.setattr(
-        "pcb_film.ui.settings.settings_dialog.QMessageBox.question",
+        "pcb_film.ui.settings.paper_presets.QMessageBox.question",
         lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
     )
     button.click()
