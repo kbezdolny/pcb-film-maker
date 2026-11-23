@@ -53,6 +53,7 @@ from pcb_film.export.export import (
 )
 from pcb_film.export.export_plan import (
     EXPORT_EXTENSIONS,
+    KIND_LABELS,
     ExportPlan,
     ExportSettings,
     export_file_names,
@@ -1030,7 +1031,7 @@ class MainWindow(QMainWindow):
         suggested = sample_export_name(token, plan.written, kind=settings.kind, per_stack=settings.per_stack)
         if not suggested:
             suggested = one_file_name(token, extension)
-        label = _KIND_LABELS[settings.kind]
+        label = KIND_LABELS[settings.kind]
         path, _selected = QFileDialog.getSaveFileName(
             self,
             "Export",
@@ -1229,9 +1230,6 @@ def _recent_store() -> RecentProjects:
         path = Path(tempfile.gettempdir()) / "pcb-film-test-recent.ini"
         return RecentProjects(QSettings(str(path), QSettings.Format.IniFormat))
     return RecentProjects.standard()
-
-
-_KIND_LABELS = {"pdf": "PDF", "png": "PNG", "jpeg": "JPEG", "svg": "SVG"}
 
 
 def _write_one(document, settings: ExportSettings, stacks: list, path: Path, *, whole_paper: bool) -> None:

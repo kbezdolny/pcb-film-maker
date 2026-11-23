@@ -21,6 +21,7 @@ _ON_SHEET_EPS_MM = 1e-4
 _INVALID_NAME = re.compile(r"[\x00-\x1f\\/:*?\"<>|]")
 
 EXPORT_KINDS = ("pdf", "png", "jpeg", "svg")
+KIND_LABELS = {"pdf": "PDF", "png": "PNG", "jpeg": "JPEG", "svg": "SVG"}
 EXPORT_EXTENSIONS = {"pdf": ".pdf", "png": ".png", "jpeg": ".jpg", "svg": ".svg"}
 DPI_CHOICES = (300, 600, 1200)
 DEFAULT_DPI = 600

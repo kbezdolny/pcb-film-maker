@@ -26,6 +26,7 @@ from pcb_film.sheet.document import FilmDocument
 from pcb_film.export.export_plan import (
     DPI_CHOICES,
     EXPORT_KINDS,
+    KIND_LABELS,
     ExportPlan,
     ExportSettings,
     export_scene,
@@ -37,7 +38,6 @@ from pcb_film.export.export_plan import (
 )
 from pcb_film.ui.export.export_preview import ExportPreview, FilmHandle
 
-_KIND_LABELS = {"pdf": "PDF", "png": "PNG", "jpeg": "JPEG", "svg": "SVG"}
 _OUTSIDE_VALUE = (
     "color: #8a4b08; font-weight: 600; background: #fff3d6;"
     " border: 1px solid #e2c48a; border-radius: 3px; padding: 2px 6px;"
@@ -156,7 +156,7 @@ class ExportDialog(QDialog):
 
         self._format = QComboBox()
         for kind in EXPORT_KINDS:
-            self._format.addItem(_KIND_LABELS[kind], kind)
+            self._format.addItem(KIND_LABELS[kind], kind)
         self._whole = QCheckBox("Whole paper")
         self._per_stack = QCheckBox("One file per stack")
         self._dpi = QComboBox()
