@@ -71,7 +71,8 @@ from pcb_film.sheet.page import (
     length_to_display,
     paper_spin_limits,
 )
-from pcb_film.settings.preferences import COMMANDS, Preferences, apply_theme, load_preferences, portable_chord, with_shift
+from pcb_film.settings.preferences import COMMANDS, Preferences, load_preferences, portable_chord, with_shift
+from pcb_film.settings.theme import apply_theme
 from pcb_film.io.project_file import ProjectFileError, load_project, save_project
 from pcb_film.io.recent import RecentProjects
 from pcb_film.ui.files.file_explorer import FileExplorer

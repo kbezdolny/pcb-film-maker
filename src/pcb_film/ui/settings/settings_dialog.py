@@ -46,14 +46,11 @@ from pcb_film.sheet.page import (
 )
 from pcb_film.settings.preferences import (
     COMMANDS,
-    FACTORY_BACKDROP,
     FACTORY_NUDGE_COARSE_MM,
     FACTORY_NUDGE_FINE_MM,
-    FACTORY_THEME,
     FACTORY_UNIT,
     NUDGE_MAX_MM,
     NUDGE_MIN_MM,
-    THEMES,
     Command,
     Preferences,
     display_chord,
@@ -62,6 +59,7 @@ from pcb_film.settings.preferences import (
     portable_chord,
     slot_error,
 )
+from pcb_film.settings.theme import FACTORY_BACKDROP, FACTORY_THEME, THEMES
 
 _LISTENING = "Press a shortcut…"
 Preview = Callable[[str, str, str], None]

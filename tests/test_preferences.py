@@ -26,14 +26,12 @@ from pcb_film.ui.settings.settings_dialog import SettingsDialog
 
 from pcb_film.sheet.page import PaperPreset
 from pcb_film.settings.preferences import (
-    FACTORY_BACKDROP,
-    THEMES,
     Preferences,
-    apply_theme,
     factory_shortcuts,
     normalize_chord,
     slot_error,
 )
+from pcb_film.settings.theme import FACTORY_BACKDROP, THEMES, apply_theme
 from pcb_film.ui.window.main_window import MainWindow
 
 

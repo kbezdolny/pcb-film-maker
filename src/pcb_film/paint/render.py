@@ -21,6 +21,7 @@ from gerbonara.graphic_primitives import ArcPoly, Circle
 
 from pcb_film.paint.outline import Point, offset_outward, outline_loops_local
 from pcb_film.io.roles import LayerRole
+from pcb_film.settings.theme import FACTORY_BACKDROP
 from pcb_film.sheet.stack import FRAME_OUTLINE
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
 
 PAPER_FILL = QColor(255, 255, 255)
 PAPER_EDGE = QColor(40, 40, 40)
-PAGE_BACKDROP = QColor(82, 86, 92)
+PAGE_BACKDROP = QColor(FACTORY_BACKDROP)
 STACK_HIGHLIGHT = QColor(30, 120, 220)
 MARK_COLOR = QColor(0, 0, 0)
 NAME_COLOR = QColor(20, 20, 20)
