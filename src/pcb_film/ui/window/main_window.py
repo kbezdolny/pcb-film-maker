@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
     QColor,
     QDropEvent,
-    QFontMetrics,
     QKeyEvent,
     QKeySequence,
     QShortcut,
@@ -33,10 +31,8 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTabBar,
     QToolBar,
-    QToolButton,
     QVBoxLayout,
     QWidget,
-    QWidgetAction,
 )
 
 from pcb_film.sheet.array import eligible_stack
@@ -77,10 +73,11 @@ from pcb_film.settings.theme import apply_theme
 from pcb_film.io.project_file import ProjectFileError, load_project, save_project
 from pcb_film.io.recent import RecentProjects
 from pcb_film.ui.files.file_explorer import FileExplorer
-from pcb_film.ui.files.layer_list import FILE_NAME_PX, ROLE_STACK, shorten_file_name
+from pcb_film.ui.files.layer_list import ROLE_STACK, shorten_file_name
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.canvas.paper_canvas import PaperCanvas
 from pcb_film.ui.window.pointing_hand import install_pointing_hand
+from pcb_film.ui.window.recent_menu import RecentMenu, recent_store
 from pcb_film.ui.settings.settings_dialog import SettingsDialog
 from pcb_film.ui.window.start_page import StartPage
 
@@ -119,42 +116,6 @@ class _OpenSheet:
     collapsed: set[str] = field(default_factory=set)
 
 
-class _RecentMenuRow(QWidget):
-    """One Open Recent line: the file name opens it, the cross forgets it."""
-
-    def __init__(self, label: str) -> None:
-        super().__init__()
-        self._suppress_open = False
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 2, 4, 2)
-        layout.setSpacing(8)
-        # A long name keeps its start and its end, so the menu does not grow to the whole string.
-        shown = QFontMetrics(self.font()).elidedText(label, Qt.TextElideMode.ElideMiddle, FILE_NAME_PX)
-        self._name = QLabel(shown)
-        self._name.setToolTip(label)
-        self._name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self._remove = QToolButton()
-        self._remove.setText("×")
-        self._remove.setAutoRaise(True)
-        self._remove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._remove.setToolTip("Remove from recent")
-        self._remove.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._remove.setStyleSheet(
-            "QToolButton { border: none; background: transparent; color: palette(placeholder-text);"
-            " font-size: 16px; padding: 0 4px; }"
-            "QToolButton:hover { color: palette(window-text); }"
-        )
-        # Press happens before the menu would treat the click as opening the file.
-        self._remove.pressed.connect(self._mark_remove)
-        layout.addWidget(self._name, 1)
-        layout.addWidget(self._remove, 0)
-        self.setStyleSheet("background: transparent;")
-
-    def _mark_remove(self) -> None:
-        self._suppress_open = True
-
-
 def _inside_window(watched: QObject, window: QWidget) -> bool:
     widget = watched if isinstance(watched, QWidget) else None
     while widget is not None:
@@ -184,7 +145,7 @@ class MainWindow(QMainWindow):
         self._guard = False
         self._sheets: list[_OpenSheet] = []
         self._active: _OpenSheet | None = None
-        self._recent = recent if recent is not None else _recent_store()
+        self._recent = recent if recent is not None else recent_store()
         self._export_settings = ExportSettings()
         self._stack_shortcuts: tuple[QShortcut, ...] = ()
         self._watched: FilmDocument | None = None
@@ -203,10 +164,16 @@ class MainWindow(QMainWindow):
         self.inspector.set_display_unit(self._unit)
 
         self._home = StartPage()
+        self._recent_menu = RecentMenu(
+            self._recent,
+            lambda path: self.open_project(path),
+            self._home.set_entries,
+            self,
+        )
         self._home.new_requested.connect(self._new_sheet)
         self._home.open_requested.connect(self._open_project)
-        self._home.project_chosen.connect(self._open_recent_text)
-        self._home.project_removed.connect(self._forget_recent)
+        self._home.project_chosen.connect(self._recent_menu.open_text)
+        self._home.project_removed.connect(self._recent_menu.forget)
         self._pages = QStackedWidget()
         self._pages.addWidget(self._home)
 
@@ -365,8 +332,7 @@ class MainWindow(QMainWindow):
         save_as_action.triggered.connect(self._save_as)
         file_menu.addAction(new_action)
         file_menu.addAction(open_action)
-        self._recent_menu = file_menu.addMenu("Open Recent")
-        self._recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        file_menu.addMenu(self._recent_menu)
         file_menu.addSeparator()
         file_menu.addAction(save_action)
         file_menu.addAction(save_as_action)
@@ -1073,76 +1039,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Print", FIT_TO_PAGE_REMINDER)
 
     def _fill_recent_menu(self) -> None:
-        self._recent_menu.clear()
-        entries = self._recent.entries()
-        if not entries:
-            empty = self._recent_menu.addAction("No recent projects")
-            empty.setEnabled(False)
-        for entry in entries:
-            label = entry.path.name
-            if not entry.path.is_file():
-                label += " (missing)"
-            path = str(entry.path)
-            action = QWidgetAction(self._recent_menu)
-            row = _RecentMenuRow(label)
-            row._remove.clicked.connect(lambda _checked=False, path=path: self._forget_recent(path))
-            action.setDefaultWidget(row)
-            action.triggered.connect(lambda _checked=False, path=path, row=row: self._open_recent_row(path, row))
-            self._recent_menu.addAction(action)
-        self._recent_menu.addSeparator()
-        clear = self._recent_menu.addAction("Clear Recent")
-        clear.setEnabled(bool(entries))
-        clear.triggered.connect(self._clear_recent)
-
-    def _clear_recent(self) -> None:
-        answer = QMessageBox.question(
-            self,
-            "PCB Film",
-            "Clear the recent list?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        self._recent.clear()
-        self._show_recent()
-
-    def _forget_recent(self, path: str) -> None:
-        """Drop one project from the recent list. The click that asked is still on its button."""
-        self._recent.remove(Path(path))
-        QTimer.singleShot(0, self._show_recent)
-
-    def _show_recent(self) -> None:
-        self._home.set_entries(self._recent.entries())
-        if self._recent_menu.isVisible():
-            self._fill_recent_menu()
-
-    def _open_recent_row(self, path: str, row: _RecentMenuRow) -> None:
-        if row._suppress_open:
-            return
-        self._open_recent_text(path)
-
-    def _open_recent_text(self, path: str) -> None:
-        self._open_recent(Path(path))
-
-    def _open_recent(self, path: Path) -> None:
-        if not path.is_file():
-            self._warn_missing(path)
-            return
-        self.open_project(path)
-
-    def _warn_missing(self, path: Path) -> None:
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("PCB Film")
-        box.setText(f"Could not find {path.name}.")
-        box.setInformativeText(str(path))
-        remove = box.addButton("Remove", QMessageBox.ButtonRole.ActionRole)
-        box.addButton(QMessageBox.StandardButton.Ok)
-        box.exec()
-        if box.clickedButton() is remove:
-            self._recent.remove(path)
-            self._home.set_entries(self._recent.entries())
+        self._recent_menu.fill()
 
     def _import_paths(
         self,
@@ -1217,15 +1114,6 @@ class MainWindow(QMainWindow):
                 return True
             widget = widget.parentWidget()
         return False
-
-
-def _recent_store() -> RecentProjects:
-    # The test suite runs offscreen. Keep that list out of the real settings.
-    app = QApplication.instance()
-    if app is not None and app.platformName() == "offscreen":
-        path = Path(tempfile.gettempdir()) / "pcb-film-test-recent.ini"
-        return RecentProjects(QSettings(str(path), QSettings.Format.IniFormat))
-    return RecentProjects.standard()
 
 
 def _write_one(document, settings: ExportSettings, stacks: list, path: Path, *, whole_paper: bool) -> None:
