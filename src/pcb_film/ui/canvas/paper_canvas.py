@@ -8,7 +8,6 @@ from PySide6.QtGui import (
     QCursor,
     QMouseEvent,
     QPainter,
-    QPalette,
     QPen,
     QPixmap,
     QPolygonF,
@@ -19,7 +18,6 @@ from PySide6.QtWidgets import QWidget
 
 from pcb_film.geom.align import GapGuide, SnapPull, Span, locked_delta, snap_move
 from pcb_film.sheet.document import FilmDocument
-from pcb_film.sheet.page import MM_PER_INCH, length_to_display
 from pcb_film.paint.render import (
     PAGE_BACKDROP,
     STACK_HIGHLIGHT,
@@ -38,9 +36,11 @@ from pcb_film.geom.rotate import (
     pointer_sweep,
     rotation_delta,
 )
-from pcb_film.geom.rulers import RULER_PX, format_tick, is_major, minor_step
+from pcb_film.geom.rulers import RULER_PX
 from pcb_film.sheet.stack import BoardStack
 from pcb_film.ui.canvas.artwork_cache import ArtworkCache
+from pcb_film.ui.canvas.ruler_bars import paint_rulers, ruler_fill
+
 # 1.0 is life size: one millimetre on the screen is one millimetre on the sheet.
 # The wheel can go out to 20% and in to 3000% of that, whatever the paper size.
 ZOOM_MIN = 0.2
@@ -53,15 +53,6 @@ _SNAP_PX = 6.0
 _ROTATE_PX = 12.0
 _ROTATE_CURSORS: dict[tuple[float, int], QCursor] = {}
 _GUIDE = QColor(224, 48, 160)
-_POINTER = QColor(196, 40, 40)
-# Ticks stay in proportion with the 18px bar. The face is the middle of the
-# 8px size that shrank with the bar and the 11px size that was too large.
-_RULER_FONT_PX = 10
-_TICK_MAJOR = RULER_PX * 14.0 / 24.0
-_TICK_MINOR = RULER_PX * 7.0 / 24.0
-_LABEL_EDGE = 9.0
-_LABEL_GAP = 2.0
-
 
 # A quarter-turn. Qt measures the arc counter-clockwise from the right.
 # The head stays at the same place as the longer arrow; only the tail is shorter.
@@ -793,104 +784,10 @@ class PaperCanvas(QWidget):
         painter.restore()
 
     def _paint_rulers(self, painter: QPainter) -> None:
-        painter.save()
-        fill = self._ruler_fill()
-        ink = self._ruler_ink()
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(fill)
-        painter.drawRect(QRectF(0.0, 0.0, self.width(), RULER_PX))
-        painter.drawRect(QRectF(0.0, 0.0, RULER_PX, self.height()))
-        font = painter.font()
-        font.setPixelSize(_RULER_FONT_PX)
-        painter.setFont(font)
-        self._paint_horizontal_ticks(painter, ink)
-        self._paint_vertical_ticks(painter, ink)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(fill)
-        painter.drawRect(QRectF(0.0, 0.0, RULER_PX, RULER_PX))
-        painter.setPen(ink)
-        unit = "in" if self._unit == "in" else "mm"
-        painter.drawText(QRectF(0.0, 0.0, RULER_PX, RULER_PX), Qt.AlignmentFlag.AlignCenter, unit)
-        if self._pointer is not None:
-            pen = QPen(_POINTER)
-            pen.setWidthF(1.0)
-            painter.setPen(pen)
-            painter.drawLine(self._pointer.x(), 0, self._pointer.x(), int(RULER_PX))
-            painter.drawLine(0, self._pointer.y(), int(RULER_PX), self._pointer.y())
-        edge = QPen(self._ruler_edge())
-        edge.setWidthF(1.0)
-        painter.setPen(edge)
-        # Sit the hairline on the last pixel of the bar, not across the gray margin.
-        inner = RULER_PX - 0.5
-        painter.drawLine(QPointF(0.0, inner), QPointF(self.width(), inner))
-        painter.drawLine(QPointF(inner, 0.0), QPointF(inner, self.height()))
-        painter.restore()
-
-    def _tick_step_mm(self) -> float:
-        pixels_per_mm = self._life_pixels_per_mm() * self._zoom
-        if self._unit == "in":
-            return minor_step(pixels_per_mm * MM_PER_INCH, inches=True) * MM_PER_INCH
-        return minor_step(pixels_per_mm, inches=False)
+        paint_rulers(self, painter)
 
     def _ruler_fill(self) -> QColor:
-        # The ruler is the strip behind the sheet, a step darker than the panels.
-        return self.palette().color(QPalette.ColorRole.Base)
-
-    def _ruler_ink(self) -> QColor:
-        return self.palette().color(QPalette.ColorRole.WindowText)
-
-    def _ruler_edge(self) -> QColor:
-        return self.palette().color(QPalette.ColorRole.Shadow)
-
-    def _paint_horizontal_ticks(self, painter: QPainter, ink: QColor) -> None:
-        step_mm = self._tick_step_mm()
-        if step_mm <= 0.0 or self.width() <= RULER_PX:
-            return
-        left = self.mm_from_widget(QPoint(int(RULER_PX), int(RULER_PX))).x()
-        right = self.mm_from_widget(QPoint(self.width(), int(RULER_PX))).x()
-        painter.save()
-        painter.setClipRect(QRectF(RULER_PX, 0.0, self.width() - RULER_PX, RULER_PX))
-        painter.setPen(ink)
-        start = math.floor(left / step_mm) * step_mm
-        guard = 0
-        page_mm = start
-        while page_mm <= right + step_mm and guard < 4000:
-            guard += 1
-            x = self.view_transform().map(QPointF(page_mm, 0.0)).x()
-            major = is_major(page_mm, step_mm)
-            painter.drawLine(QPointF(x, RULER_PX), QPointF(x, RULER_PX - (_TICK_MAJOR if major else _TICK_MINOR)))
-            if major:
-                label = format_tick(length_to_display(page_mm, self._unit), length_to_display(step_mm, self._unit))
-                painter.drawText(QPointF(x + _LABEL_GAP, _LABEL_EDGE), label)
-            page_mm += step_mm
-        painter.restore()
-
-    def _paint_vertical_ticks(self, painter: QPainter, ink: QColor) -> None:
-        step_mm = self._tick_step_mm()
-        if step_mm <= 0.0 or self.height() <= RULER_PX:
-            return
-        top = self.mm_from_widget(QPoint(int(RULER_PX), int(RULER_PX))).y()
-        bottom = self.mm_from_widget(QPoint(int(RULER_PX), self.height())).y()
-        painter.save()
-        painter.setClipRect(QRectF(0.0, RULER_PX, RULER_PX, self.height() - RULER_PX))
-        painter.setPen(ink)
-        start = math.floor(top / step_mm) * step_mm
-        guard = 0
-        page_mm = start
-        while page_mm <= bottom + step_mm and guard < 4000:
-            guard += 1
-            y = self.view_transform().map(QPointF(0.0, page_mm)).y()
-            major = is_major(page_mm, step_mm)
-            painter.drawLine(QPointF(RULER_PX, y), QPointF(RULER_PX - (_TICK_MAJOR if major else _TICK_MINOR), y))
-            if major:
-                label = format_tick(length_to_display(page_mm, self._unit), length_to_display(step_mm, self._unit))
-                painter.save()
-                painter.translate(_LABEL_EDGE, y - _LABEL_GAP)
-                painter.rotate(-90.0)
-                painter.drawText(QPointF(0.0, 0.0), label)
-                painter.restore()
-            page_mm += step_mm
-        painter.restore()
+        return ruler_fill(self)
 
     def _open_stack_menu(self, pos: QPoint) -> None:
         # The bars are drawn over the page. A click there is the ruler, not a board.
