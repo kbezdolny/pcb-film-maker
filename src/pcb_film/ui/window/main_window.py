@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer
@@ -22,10 +21,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
-    QSizePolicy,
     QSplitter,
     QStackedWidget,
-    QTabBar,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -44,7 +41,6 @@ from pcb_film.settings.theme import apply_theme
 from pcb_film.io.project_file import ProjectFileError, load_project, save_project
 from pcb_film.io.recent import RecentProjects
 from pcb_film.ui.files.file_explorer import FileExplorer
-from pcb_film.ui.files.layer_list import shorten_file_name
 from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.canvas.paper_canvas import PaperCanvas
 from pcb_film.ui.export.action import run_export
@@ -53,6 +49,7 @@ from pcb_film.ui.window.paper_bar import PaperBar
 from pcb_film.ui.window.pointing_hand import install_pointing_hand
 from pcb_film.ui.window.recent_menu import RecentMenu, recent_store
 from pcb_film.ui.settings.settings_dialog import SettingsDialog
+from pcb_film.ui.window.sheet_tabs import OpenSheet, SheetTabs, resolved_path
 from pcb_film.ui.window.start_page import StartPage
 
 PROJECT_FILTER = "PCB Film (*.pcbf)"
@@ -74,20 +71,6 @@ _ARROW_KEYS = frozenset(
 
 def _is_arrow_key(event: QKeyEvent) -> bool:
     return event.key() in _ARROW_KEYS
-
-
-@dataclass
-class _OpenSheet:
-    """One tab: the sheet, where it is saved, and how this window was looking at it."""
-
-    token: int
-    document: FilmDocument
-    path: Path | None = None
-    fitted: bool = True
-    zoom: float = 1.0
-    pan_x: float = 24.0
-    pan_y: float = 24.0
-    collapsed: set[str] = field(default_factory=set)
 
 
 def _inside_window(watched: QObject, window: QWidget) -> bool:
@@ -115,10 +98,8 @@ class MainWindow(QMainWindow):
         self._preferences = preferences if preferences is not None else load_preferences()
         self._unit = self._preferences.unit
         self._persist_unit = True
-        self._token = 0
-        self._guard = False
-        self._sheets: list[_OpenSheet] = []
-        self._active: _OpenSheet | None = None
+        self._sheet_tabs = SheetTabs()
+        self.tabs = self._sheet_tabs.bar
         self._recent = recent if recent is not None else recent_store()
         self._export_settings = ExportSettings()
         self._stack_shortcuts: tuple[QShortcut, ...] = ()
@@ -151,14 +132,6 @@ class MainWindow(QMainWindow):
         self._pages = QStackedWidget()
         self._pages.addWidget(self._home)
 
-        self.tabs = QTabBar()
-        self.tabs.setDocumentMode(True)
-        self.tabs.setExpanding(False)
-        self.tabs.setMovable(True)
-        self.tabs.setTabsClosable(True)
-        self.tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
-        self.tabs.setUsesScrollButtons(True)
-        self.tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.tabs.tabCloseRequested.connect(self._close_tab)
         self.tabs.tabMoved.connect(self._on_tab_moved)
@@ -186,6 +159,34 @@ class MainWindow(QMainWindow):
         self.explorer.array_requested.connect(self._open_array)
         self.canvas.stack_menu_requested.connect(self.explorer.show_stack_menu)
         self._show_home()
+
+    @property
+    def _sheets(self) -> list[OpenSheet]:
+        return self._sheet_tabs.sheets
+
+    @property
+    def _active(self) -> OpenSheet | None:
+        return self._sheet_tabs.active
+
+    @_active.setter
+    def _active(self, sheet: OpenSheet | None) -> None:
+        self._sheet_tabs.active = sheet
+
+    @property
+    def _token(self) -> int:
+        return self._sheet_tabs.token
+
+    @_token.setter
+    def _token(self, value: int) -> None:
+        self._sheet_tabs.token = value
+
+    @property
+    def _guard(self) -> bool:
+        return self._sheet_tabs.guard
+
+    @_guard.setter
+    def _guard(self, value: bool) -> None:
+        self._sheet_tabs.guard = value
 
     def _apply_command_shortcuts(self) -> None:
         # Window shortcuts lose to a text field, so a name box still edits its own text.
@@ -648,14 +649,14 @@ class MainWindow(QMainWindow):
                 return
         super().closeEvent(event)
 
-    def _new_open_sheet(self, document: FilmDocument, path: Path | None) -> _OpenSheet:
+    def _new_open_sheet(self, document: FilmDocument, path: Path | None) -> OpenSheet:
         self._token += 1
-        sheet = _OpenSheet(token=self._token, document=document, path=self._resolved(path))
+        sheet = OpenSheet(token=self._token, document=document, path=self._resolved(path))
         document.dirty_changed.connect(self._on_sheet_dirty)
         self._sheets.append(sheet)
         return sheet
 
-    def _add_sheet(self, document: FilmDocument, path: Path | None) -> _OpenSheet:
+    def _add_sheet(self, document: FilmDocument, path: Path | None) -> OpenSheet:
         sheet = self._new_open_sheet(document, path)
         self._guard = True
         try:
@@ -787,59 +788,23 @@ class MainWindow(QMainWindow):
         sheet.collapsed = self.explorer.collapsed_ids()
 
     def _refresh_tabs(self) -> None:
-        for index in range(self.tabs.count()):
-            label = self._label(self._sheet_at(index))
-            base = label[:-1] if label.endswith("*") else label
-            shown = shorten_file_name(base)
-            if label.endswith("*"):
-                shown += "*"
-            self.tabs.setTabText(index, shown)
-            self.tabs.setTabToolTip(index, label)
+        self._sheet_tabs.refresh()
 
-    def _label(self, sheet: _OpenSheet) -> str:
-        if sheet.path is not None:
-            name = sheet.path.name
-        else:
-            blanks = [item for item in self._sheets_in_tab_order() if item.path is None]
-            if not any(item is sheet for item in blanks):
-                blanks.append(sheet)
-            name = "Untitled" if len(blanks) == 1 else f"Untitled-{blanks.index(sheet) + 1}"
-        if sheet.document.is_dirty():
-            name += "*"
-        return name
+    def _label(self, sheet: OpenSheet) -> str:
+        return self._sheet_tabs.label(sheet)
 
-    def _sheets_in_tab_order(self) -> list[_OpenSheet]:
-        return [self._sheet_at(index) for index in range(self.tabs.count())]
+    def _sheets_in_tab_order(self) -> list[OpenSheet]:
+        return self._sheet_tabs.in_tab_order()
 
-    def _sheet_at(self, index: int) -> _OpenSheet:
-        token = self.tabs.tabData(index)
-        for sheet in self._sheets:
-            if sheet.token == token:
-                return sheet
-        raise RuntimeError(f"Tab {index} is not a sheet.")
+    def _sheet_at(self, index: int) -> OpenSheet:
+        return self._sheet_tabs.sheet_at(index)
 
     @staticmethod
     def _resolved(path: Path | None) -> Path | None:
-        if path is None:
-            return None
-        try:
-            return Path(path).resolve()
-        except OSError:
-            return Path(path)
+        return resolved_path(path)
 
     def _project_token(self) -> str:
-        """The `.pcbf` stem, or the unsaved tab title, with no dirty mark."""
-        sheet = self._active
-        if sheet is None:
-            return "Untitled"
-        if sheet.path is not None:
-            return sheet.path.stem or "Untitled"
-        blanks = [item for item in self._sheets_in_tab_order() if item.path is None]
-        if not any(item is sheet for item in blanks):
-            blanks.append(sheet)
-        if len(blanks) == 1:
-            return "Untitled"
-        return f"Untitled-{blanks.index(sheet) + 1}"
+        return self._sheet_tabs.project_token()
 
     def _export(self) -> None:
         if self._active is None:
