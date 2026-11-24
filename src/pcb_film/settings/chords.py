@@ -22,7 +22,6 @@ _MODIFIER_KEYS = frozenset(
 )
 
 
-
 @dataclass(frozen=True)
 class Command:
     """One rebindable action. A nudge command reserves Shift for the fine distance."""
@@ -64,6 +63,7 @@ def normalize_chord(text: str) -> str:
     """One modifier-plus-key chord in Qt's portable form, or an empty string."""
     if not isinstance(text, str) or not text.strip():
         return ""
+
     sequence = QKeySequence(text)
     if sequence.isEmpty() or sequence.count() != 1:
         sequence = QKeySequence(text, _PORTABLE)
@@ -89,8 +89,10 @@ def portable_chord(event: QKeyEvent) -> str:
         modifiers |= Qt.KeyboardModifier.ShiftModifier
     # The numpad arrows are the same chords as the main arrows.
     modifiers &= ~Qt.KeyboardModifier.KeypadModifier
+
     if key in _MODIFIER_KEYS:
         return ""
+
     try:
         combination = QKeyCombination(modifiers, Qt.Key(key))
     except (TypeError, ValueError):
@@ -102,6 +104,7 @@ def _combination(text: str) -> QKeyCombination | None:
     chord = normalize_chord(text)
     if not chord:
         return None
+
     sequence = QKeySequence(chord, _PORTABLE)
     if sequence.isEmpty():
         return None
@@ -120,6 +123,7 @@ def with_shift(text: str) -> str:
     combination = _combination(text)
     if combination is None:
         return ""
+
     modifiers = combination.keyboardModifiers() | Qt.KeyboardModifier.ShiftModifier
     return QKeySequence(QKeyCombination(modifiers, combination.key())).toString(_PORTABLE)
 
@@ -141,15 +145,19 @@ def slot_error(
     proposed_norm = normalize_chord(proposed)
     if not proposed_norm:
         return None
+
     command = _COMMANDS[command_id]
     if proposed_norm == normalize_chord("Backspace"):
         return "Backspace clears a slot"
+
     if command.nudge is not None and has_shift(proposed_norm):
         return "Shift is the fine step"
+
     occupied = _occupied(shortcuts, skip=(command_id, slot))
     owner = occupied.get(proposed_norm)
     if owner is not None:
         return f"Used by {owner}"
+
     if command.nudge is not None:
         owner = occupied.get(with_shift(proposed_norm))
         if owner is not None:
@@ -167,11 +175,14 @@ def _occupied(shortcuts: dict[str, tuple[str, str]], *, skip: tuple[str, str]) -
             chord = normalize_chord(pair[index] if index < len(pair) else "")
             if not chord:
                 continue
+
             found.setdefault(chord, command.label)
+
             if command.nudge is not None and not has_shift(chord):
                 fine = with_shift(chord)
                 if fine:
                     found.setdefault(fine, command.label)
+
     return found
 
 
