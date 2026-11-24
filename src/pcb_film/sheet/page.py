@@ -56,6 +56,7 @@ def preset_name_error(name: str, existing: list[str], *, ignore: str | None = No
         return "Enter a name."
     if len(cleaned) > PRESET_NAME_LIMIT:
         return "Use at most 40 characters."
+
     reserved = {preset.casefold() for preset in (*PAPER_PRESETS, "Custom")}
     taken = {item.casefold() for item in existing}
     if ignore is not None:
@@ -70,6 +71,7 @@ def next_preset_name(existing: list[str]) -> str:
     number = 1
     while preset_name_error(f"Preset {number}", existing) is not None:
         number += 1
+
     return f"Preset {number}"
 
 
@@ -87,6 +89,7 @@ def match_user_preset(width_mm: float, height_mm: float, presets: tuple[PaperPre
         elif preset.height_mm == width_mm and preset.width_mm == height_mm:
             if landscape is None:
                 landscape = preset
+
     if portrait is not None:
         return portrait.name, False
     if landscape is not None:
@@ -98,6 +101,7 @@ def adopt_user_preset(page: FilmPage, presets: tuple[PaperPreset, ...]) -> None:
     """Point a Custom sheet at a user preset when the rectangle matches. Sides stay as stored."""
     if page.preset != "Custom":
         return
+
     match = match_user_preset(page.width_mm, page.height_mm, presets)
     if match is None:
         return
@@ -145,6 +149,7 @@ class FilmPage:
             if found is None:
                 raise KeyError(name)
             width, height = found.width_mm, found.height_mm
+
         self.preset = name
         self.width_mm, self.height_mm = width, height
         if self.landscape:
@@ -153,6 +158,7 @@ class FilmPage:
     def set_custom(self, width_mm: float, height_mm: float) -> None:
         if width_mm <= 0 or height_mm <= 0:
             raise ValueError("Paper size must be positive millimetres.")
+
         self.preset = "Custom"
         self.width_mm = float(width_mm)
         self.height_mm = float(height_mm)
