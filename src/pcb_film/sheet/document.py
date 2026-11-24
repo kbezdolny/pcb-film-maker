@@ -5,10 +5,10 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from pcb_film.io.gerber_load import FilmLayer
+from pcb_film.sheet.history import History
 from pcb_film.sheet.page import FilmPage
 from pcb_film.sheet.stack import BoardStack, clone_layer
 
-_UNDO_LIMIT = 40
 # Passed as an anchor to mean "leave the shift-click anchor alone".
 _KEEP = object()
 
@@ -33,13 +33,7 @@ class FilmDocument(QObject):
         self._stack_serial = 1
         self._stack_clipboard: tuple[BoardStack, ...] = ()
         self._layer_clipboard: FilmLayer | None = None
-        self._history: list[tuple] = []
-        self._redo: list[tuple] = []
-        # The live sheet and the last save are the same point until an edit moves off it.
-        self._state_id = 0
-        self._saved_state_id = 0
-        self._open_placement = False
-        self._restoring = False
+        self._history = History()
 
     def selected_stack(self) -> BoardStack | None:
         if self.selected_stack_id is None:
@@ -206,23 +200,17 @@ class FilmDocument(QObject):
 
     def remember(self, *, coalesce_placement: bool = False) -> bool:
         """Save the film as it is now, before the next edit. Ctrl+Z restores it."""
-        if self._restoring:
+        was = self.is_dirty()
+        if not self._history.checkpoint(self._capture(), coalesce_placement=coalesce_placement):
             return False
-        if coalesce_placement and self._open_placement:
-            return False
-        self._open_placement = coalesce_placement
-        self._history.append((self._state_id, self._capture()))
-        self._redo.clear()
-        if len(self._history) > _UNDO_LIMIT:
-            del self._history[:-_UNDO_LIMIT]
-        self._move_state(self._state_id + 1)
+        self._emit_dirty(was)
         return True
 
     def discard_checkpoint(self) -> None:
-        if not self._history:
+        was = self.is_dirty()
+        if not self._history.discard():
             return
-        state_id, _snap = self._history.pop()
-        self._move_state(state_id)
+        self._emit_dirty(was)
 
     def snapshot(self) -> tuple:
         """The sheet as it is now, so a preview can put it back."""
@@ -246,14 +234,10 @@ class FilmDocument(QObject):
 
     def remember_snapshot(self, before: tuple) -> None:
         """The sheet already shows the edit. Undo returns to ``before``."""
-        if self._restoring:
+        was = self.is_dirty()
+        if not self._history.checkpoint_before(before):
             return
-        self._open_placement = False
-        self._history.append((self._state_id, before))
-        self._redo.clear()
-        if len(self._history) > _UNDO_LIMIT:
-            del self._history[:-_UNDO_LIMIT]
-        self._move_state(self._state_id + 1)
+        self._emit_dirty(was)
 
     def select_ids(self, stack_ids: list[str]) -> bool:
         """Select these stacks. The last one is the primary."""
@@ -265,61 +249,53 @@ class FilmDocument(QObject):
         return changed
 
     def undo(self) -> bool:
-        if not self._history or self._restoring:
+        if not self._history.can_undo():
             return False
-        current_id = self._state_id
-        current = self._capture()
-        state_id, snap = self._history.pop()
-        self._open_placement = False
-        self._redo.append((current_id, current))
-        self._move_state(state_id)
+        was = self.is_dirty()
+        snap = self._history.undo(self._capture())
+        if snap is None:
+            return False
+        self._emit_dirty(was)
         self._apply(snap)
         return True
 
     def redo(self) -> bool:
-        if not self._redo or self._restoring:
+        if not self._history.can_redo():
             return False
-        current_id = self._state_id
-        current = self._capture()
-        state_id, snap = self._redo.pop()
-        self._open_placement = False
-        self._history.append((current_id, current))
-        self._move_state(state_id)
+        was = self.is_dirty()
+        snap = self._history.redo(self._capture())
+        if snap is None:
+            return False
+        self._emit_dirty(was)
         self._apply(snap)
         return True
 
     def is_dirty(self) -> bool:
-        return self._state_id != self._saved_state_id
+        return self._history.is_dirty()
 
     def mark_clean(self) -> None:
         """The sheet as it is now is what the project file holds."""
         was = self.is_dirty()
-        self._saved_state_id = self._state_id
+        self._history.mark_clean()
         if was:
             self.dirty_changed.emit(False)
 
-    def _move_state(self, state_id: int) -> None:
-        was = self.is_dirty()
-        self._state_id = state_id
+    def _emit_dirty(self, was: bool) -> None:
         if was != self.is_dirty():
             self.dirty_changed.emit(self.is_dirty())
 
     def _reset_undo(self) -> None:
         was = self.is_dirty()
-        self._history.clear()
-        self._redo.clear()
-        self._open_placement = False
-        self._state_id = 0
-        self._saved_state_id = 0
+        self._history.reset()
         if was:
             self.dirty_changed.emit(False)
 
     def _apply(self, snap: tuple) -> None:
-        self._restoring = True
+        self._history.restoring = True
         try:
             self._restore(snap)
         finally:
-            self._restoring = False
+            self._history.restoring = False
         self.notify_structure()
         self.selection_changed.emit()
 
