@@ -16,10 +16,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
-    QCheckBox,
-    QComboBox,
     QDialog,
-    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -41,14 +38,7 @@ from pcb_film.export.export import FIT_TO_PAGE_REMINDER, print_document
 from pcb_film.export.export_plan import ExportSettings
 from pcb_film.ui.array_dialog import ArrayDialog
 from pcb_film.io.gerber_load import GerberLoadError
-from pcb_film.sheet.page import (
-    PAPER_PRESETS,
-    PaperPreset,
-    adopt_user_preset,
-    length_from_display,
-    length_to_display,
-    paper_spin_limits,
-)
+from pcb_film.sheet.page import PaperPreset, adopt_user_preset
 from pcb_film.settings.chords import COMMANDS, portable_chord, with_shift
 from pcb_film.settings.preferences import Preferences, load_preferences
 from pcb_film.settings.theme import apply_theme
@@ -60,6 +50,7 @@ from pcb_film.ui.inspector import Inspector
 from pcb_film.ui.canvas.paper_canvas import PaperCanvas
 from pcb_film.ui.export.action import run_export
 from pcb_film.ui.window.pointing_hand import install_pointing_hand
+from pcb_film.ui.window.paper_bar import PaperBar
 from pcb_film.ui.window.recent_menu import RecentMenu, recent_store
 from pcb_film.ui.settings.settings_dialog import SettingsDialog
 from pcb_film.ui.window.start_page import StartPage
@@ -383,86 +374,17 @@ class MainWindow(QMainWindow):
 
     def _build_toolbar(self) -> None:
         # Paper stays under the open sheets, and stops at the right sidebar.
-        bar = QToolBar("Main")
-        bar.setObjectName("Main")
-        bar.setMovable(False)
-
-        bar.addWidget(QLabel(" Paper "))
-        self.preset_combo = QComboBox()
-        self.preset_combo.addItems([*PAPER_PRESETS.keys(), "Custom"])
-        self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
-        bar.addWidget(self.preset_combo)
-
-        self.unit_combo = QComboBox()
-        self.unit_combo.addItems(["mm", "in"])
-        self.unit_combo.setCurrentText(self._unit)
-        self.unit_combo.currentTextChanged.connect(self._on_unit_changed)
-        bar.addWidget(self.unit_combo)
-
-        self.width_spin = QDoubleSpinBox()
-        self.height_spin = QDoubleSpinBox()
-        self._configure_paper_spins()
-        self.width_spin.valueChanged.connect(self._on_custom_size)
-        self.height_spin.valueChanged.connect(self._on_custom_size)
-        bar.addWidget(QLabel(" W "))
-        bar.addWidget(self.width_spin)
-        bar.addWidget(QLabel(" H "))
-        bar.addWidget(self.height_spin)
-
-        # The height field and the orientation checkbox otherwise sit one pixel apart.
-        gap = QWidget()
-        gap.setFixedWidth(10)
-        bar.addWidget(gap)
-
-        self.landscape_check = QCheckBox("Landscape")
-        self.landscape_check.toggled.connect(self._on_landscape)
-        bar.addWidget(self.landscape_check)
-
-        bar.addSeparator()
-        scale = QLabel("  Scale locked 1:1 mm")
-        scale.setStyleSheet("color: palette(window-text); font-weight: 600;")
-        bar.addWidget(scale)
+        bar = PaperBar(self._unit, lambda: self.document, lambda: self._preferences)
+        bar.unit_changed.connect(self._on_unit_changed)
         self._paper_bar = bar
+        self.preset_combo = bar.preset_combo
+        self.unit_combo = bar.unit_combo
+        self.width_spin = bar.width_spin
+        self.height_spin = bar.height_spin
+        self.landscape_check = bar.landscape_check
 
     def _sync_paper_controls(self) -> None:
-        page = self.document.page
-        self.preset_combo.blockSignals(True)
-        self.width_spin.blockSignals(True)
-        self.height_spin.blockSignals(True)
-        self.landscape_check.blockSignals(True)
-        self._fill_preset_combo()
-        self.preset_combo.setCurrentText(page.preset)
-        self._configure_paper_spins()
-        self.width_spin.setValue(length_to_display(page.width_mm, self._unit))
-        self.height_spin.setValue(length_to_display(page.height_mm, self._unit))
-        self.landscape_check.setChecked(page.landscape)
-        custom = page.preset == "Custom"
-        self.width_spin.setEnabled(custom)
-        self.height_spin.setEnabled(custom)
-        self.landscape_check.setEnabled(not custom)
-        self.preset_combo.blockSignals(False)
-        self.width_spin.blockSignals(False)
-        self.height_spin.blockSignals(False)
-        self.landscape_check.blockSignals(False)
-
-    def _fill_preset_combo(self) -> None:
-        names = [*PAPER_PRESETS.keys(), *[preset.name for preset in self._preferences.paper_presets], "Custom"]
-        current = [self.preset_combo.itemText(index) for index in range(self.preset_combo.count())]
-        if current == names:
-            return
-        self.preset_combo.clear()
-        self.preset_combo.addItems(names)
-
-    def _configure_paper_spins(self) -> None:
-        low, high, decimals, step, suffix = paper_spin_limits(self._unit)
-        for spin in (self.width_spin, self.height_spin):
-            spin.setRange(low, high)
-            spin.setDecimals(decimals)
-            spin.setSingleStep(step)
-            spin.setSuffix(suffix)
-
-    def _paper_mm(self, spin: QDoubleSpinBox) -> float:
-        return length_from_display(spin.value(), self._unit)
+        self._paper_bar.sync()
 
     def _on_unit_changed(self, unit: str) -> None:
         self._show_unit(unit)
@@ -472,10 +394,11 @@ class MainWindow(QMainWindow):
 
     def _show_unit(self, unit: str) -> None:
         self._unit = unit
+        self._paper_bar.set_unit(unit)
         self.canvas.set_display_unit(unit)
         self.inspector.set_display_unit(unit)
         if self._active is not None:
-            self._sync_paper_controls()
+            self._paper_bar.sync()
 
     def _preview_settings(self, theme: str, backdrop: str, unit: str) -> None:
         app = QApplication.instance()
