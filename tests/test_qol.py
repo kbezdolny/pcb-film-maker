@@ -523,7 +523,7 @@ def test_mixed_drop_imports_nothing(qapp, fixture_dir: Path, tmp_path: Path, mon
     window._new_sheet()
     messages: list[tuple] = []
     monkeypatch.setattr(
-        "pcb_film.ui.window.main_window.QMessageBox.warning",
+        "pcb_film.ui.window.drops.QMessageBox.warning",
         lambda *args, **kwargs: messages.append(args),
     )
     window._import_paths([tmp_path / "sheet.pcbf", fixture_dir / "board-F_Cu.gbr"])
