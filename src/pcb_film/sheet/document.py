@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from pcb_film.io.gerber_load import FilmLayer
+from pcb_film.sheet.clipboard import place_layer_copy, place_stack_copies
 from pcb_film.sheet.history import History
 from pcb_film.sheet.page import FilmPage
 from pcb_film.sheet.stack import BoardStack, clone_layer
@@ -484,35 +485,13 @@ class FilmDocument(QObject):
     def paste_stack(self) -> list[BoardStack]:
         if not self._stack_clipboard:
             return []
-        return self._place_stack_copies(self._stack_clipboard)
+        return place_stack_copies(self, self._stack_clipboard)
 
     def duplicate_selected_stack(self) -> list[BoardStack]:
         sources = self.selected_stacks()
         if not sources:
             return []
-        return self._place_stack_copies(sources)
-
-    def _place_stack_copies(self, sources: list[BoardStack] | tuple[BoardStack, ...]) -> list[BoardStack]:
-        self.remember()
-        dx, dy = self._group_paste_offset(sources)
-        clones: list[BoardStack] = []
-        for source in sources:
-            clone = source.clone()
-            clone.name = self._copy_name(source.name)
-            clone.x_mm = source.x_mm + dx
-            clone.y_mm = source.y_mm + dy
-            self.stacks.append(clone)
-            clones.append(clone)
-        primary = clones[-1]
-        self._assign_selection(
-            [clone.id for clone in clones],
-            primary.id,
-            primary.layers[0].id if primary.layers else None,
-            anchor=clones[0].id,
-        )
-        self.notify_structure()
-        self.selection_changed.emit()
-        return clones
+        return place_stack_copies(self, sources)
 
     def has_layer_clipboard(self) -> bool:
         return self._layer_clipboard is not None
@@ -529,31 +508,14 @@ class FilmDocument(QObject):
         stack = self.selected_stack()
         if source is None or stack is None:
             return None
-        return self._place_layer_copy(source, stack, self.selected_layer_id)
+        return place_layer_copy(self, source, stack, self.selected_layer_id, _KEEP)
 
     def duplicate_selected_layer(self) -> FilmLayer | None:
         layer = self.selected_layer()
         stack = self.selected_stack()
         if layer is None or stack is None:
             return None
-        return self._place_layer_copy(layer, stack, layer.id)
-
-    def _place_layer_copy(self, source: FilmLayer, stack: BoardStack, after_id: str | None) -> FilmLayer:
-        self.remember()
-        clone = clone_layer(source)
-        index = len(stack.layers)
-        if after_id is not None:
-            for position, layer in enumerate(stack.layers):
-                if layer.id == after_id:
-                    index = position + 1
-                    break
-        stack.layers.insert(index, clone)
-        kept = self.selected_stack_ids if stack.id in self.selected_stack_ids else [stack.id]
-        anchor: str | None | object = _KEEP if stack.id in self.selected_stack_ids else stack.id
-        self._assign_selection(kept, stack.id, clone.id, anchor=anchor)
-        self.notify_structure()
-        self.selection_changed.emit()
-        return clone
+        return place_layer_copy(self, layer, stack, layer.id, _KEEP)
 
     def remove_selected_stack(self) -> None:
         chosen = {stack.id for stack in self.selected_stacks()}
@@ -583,26 +545,6 @@ class FilmDocument(QObject):
             if stack.id not in removed:
                 return stack
         return None
-
-    def _copy_name(self, name: str) -> str:
-        taken = {stack.name for stack in self.stacks}
-        candidate = f"{name} copy"
-        if candidate not in taken:
-            return candidate
-        number = 2
-        while f"{name} copy {number}" in taken:
-            number += 1
-        return f"{name} copy {number}"
-
-    def _group_paste_offset(self, sources: list[BoardStack] | tuple[BoardStack, ...]) -> tuple[float, float]:
-        """One step for the whole group, so the gaps between the copies stay put."""
-        taken = {(round(stack.x_mm, 3), round(stack.y_mm, 3)) for stack in self.stacks}
-        dx = 8.0
-        dy = 8.0
-        while any((round(source.x_mm + dx, 3), round(source.y_mm + dy, 3)) in taken for source in sources):
-            dx += 8.0
-            dy += 8.0
-        return dx, dy
 
     def remove_selected_layer(self) -> None:
         stack = self.selected_stack()
