@@ -26,18 +26,21 @@ FACTORY_NUDGE_FINE_MM = 0.1
 def _clamp_nudge(value: object, fallback: float) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return fallback
+
     try:
         number = float(value)
     except ValueError:
         return fallback
     if number != number:
         return fallback
+
     return min(NUDGE_MAX_MM, max(NUDGE_MIN_MM, number))
 
 
 def _color_text(value: object, fallback: str) -> str:
     if not isinstance(value, str):
         return fallback
+
     color = QColor(value)
     if not color.isValid():
         return fallback
@@ -61,6 +64,7 @@ def _read_shortcuts(raw: object) -> dict[str, tuple[str, str]]:
                     piece = value[index]
                     if isinstance(piece, str):
                         texts[index] = piece
+
         pair = ["", ""]
         for index, slot in enumerate(("primary", "alternate")):
             proposed = normalize_chord(texts[index])
@@ -68,7 +72,9 @@ def _read_shortcuts(raw: object) -> dict[str, tuple[str, str]]:
             trial[command.id] = (pair[0], pair[1])
             if proposed and slot_error(command.id, slot, proposed, trial) is None:
                 pair[index] = proposed
+
         built[command.id] = (pair[0], pair[1])
+
     return built
 
 
@@ -76,6 +82,7 @@ def _read_paper_presets(value: object) -> tuple[PaperPreset, ...]:
     """Drop a row that is not a usable preset. The rest are kept in order."""
     if not isinstance(value, list):
         return ()
+
     kept: list[PaperPreset] = []
     seen: set[str] = set()
     for item in value:
@@ -95,8 +102,10 @@ def _read_paper_presets(value: object) -> tuple[PaperPreset, ...]:
             continue
         if paper_size_error(float(width), float(height)) is not None:
             continue
+
         seen.add(preset_id)
         kept.append(PaperPreset(preset_id, name.strip(), float(width), float(height)))
+
     return tuple(kept)
 
 
@@ -132,6 +141,7 @@ class Preferences:
             chord = normalize_chord(text)
             if chord:
                 found.append(QKeySequence(chord, _PORTABLE))
+
         return found
 
     def chords(self, command_id: str) -> set[str]:
@@ -140,11 +150,13 @@ class Preferences:
             chord = normalize_chord(text)
             if chord:
                 found.add(chord)
+
         return found
 
     def save(self) -> None:
         if self._store is None:
             return
+
         payload = {
             "theme": self.theme,
             "backdrop": self.backdrop,
@@ -162,6 +174,7 @@ class Preferences:
                 for preset in self.paper_presets
             ],
         }
+
         self._store.setValue(_KEY, json.dumps(payload))
         self._store.sync()
 
@@ -183,18 +196,22 @@ class Preferences:
         raw = store.value(_KEY, "")
         if not isinstance(raw, str) or not raw:
             return cls.factory(store)
+
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             return cls.factory(store)
         if not isinstance(payload, dict):
             return cls.factory(store)
+
         theme = payload.get("theme")
         if not isinstance(theme, str) or theme not in _THEME_IDS:
             theme = FACTORY_THEME
+
         unit = payload.get("unit")
         if unit not in ("mm", "in"):
             unit = FACTORY_UNIT
+
         shortcuts = _read_shortcuts(payload.get("shortcuts"))
         return cls(
             theme,
