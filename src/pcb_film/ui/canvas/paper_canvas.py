@@ -125,6 +125,7 @@ class PaperCanvas(QWidget):
             dpi = screen.physicalDotsPerInch()
             if dpi < 10:
                 dpi = screen.logicalDotsPerInch()
+
         logical_dpi = dpi / max(self.devicePixelRatioF(), 1.0)
         return max(0.5, logical_dpi / 25.4)
 
@@ -163,6 +164,7 @@ class PaperCanvas(QWidget):
     def _apply_fitted_zoom(self) -> None:
         if not self._fitted:
             return
+
         self._zoom = self._clamp_zoom(self._fit_zoom())
         self._pan = QPointF(24.0, 24.0)
 
@@ -181,6 +183,7 @@ class PaperCanvas(QWidget):
         self._pan = QPointF(pan_x, pan_y)
         if fitted:
             self._apply_fitted_zoom()
+
         self.update()
 
     def set_document(self, document: FilmDocument) -> None:
@@ -190,6 +193,7 @@ class PaperCanvas(QWidget):
             self.document = document
             self.document.changed.connect(self._on_document_changed)
             self.document.selection_changed.connect(self._on_document_changed)
+
         self._refine.stop()
         self._rasters.clear()
         self._drag_armed = False
@@ -229,6 +233,7 @@ class PaperCanvas(QWidget):
         inverted, ok = self.view_transform().inverted()
         if not ok:
             return QPointF()
+
         return inverted.map(QPointF(pos))
 
     def _pixels_per_mm(self) -> float:
@@ -240,11 +245,13 @@ class PaperCanvas(QWidget):
         board = QRectF(0.0, 0.0, width, height)
         if self.width() <= 1 or self.height() <= 1:
             return board
+
         # Painter applies the stack transform and then the view. Match that.
         combined = stack_page_transform(stack) * self.view_transform()
         inverse, ok = combined.inverted()
         if not ok:
             return board
+
         local = inverse.map(QPolygonF(QRectF(self.rect()))).boundingRect()
         return board.intersected(local)
 
@@ -254,6 +261,7 @@ class PaperCanvas(QWidget):
         self._rebuild = self._refine_now
         self._refine_now = False
         self._cache.forget_removed(self.document.stacks)
+
         painter = QPainter(self)
         painter.fillRect(self.rect(), self._backdrop)
         content = QRectF(RULER_PX, RULER_PX, max(0.0, self.width() - RULER_PX), max(0.0, self.height() - RULER_PX))
@@ -271,6 +279,7 @@ class PaperCanvas(QWidget):
         self._paint_marquee(painter)
         self._paint_guides(painter)
         painter.restore()
+
         self._paint_rotation_arc(painter)
         self._paint_rulers(painter)
         painter.end()
@@ -280,6 +289,7 @@ class PaperCanvas(QWidget):
         delta = event.angleDelta().y()
         if delta == 0:
             return
+
         factor = 1.1 if delta > 0 else 1 / 1.1
         cursor = QPointF(event.position())
         mm = self.mm_from_widget(event.position().toPoint())
@@ -294,19 +304,23 @@ class PaperCanvas(QWidget):
             self._pan_start = QPointF(self._pan)
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             return
+
         if event.button() != Qt.MouseButton.LeftButton:
             return
+
         self._hover_cursor(event.position().toPoint())
         mm = self.mm_from_widget(event.position().toPoint())
         corner = self._rotation_corner(mm)
         if corner is not None:
             self._arm_rotate(corner[0], corner[1], mm, event.position().toPoint())
             return
+
         hit = self._hit_stack(mm)
         ctrl, shift = self._click_modifiers(event)
         if hit is None:
             self._begin_marquee(mm, event.position().toPoint(), additive=ctrl or shift)
             return
+
         self._marquee = False
         layer_id = hit.layers[0].id if hit.layers else None
         if ctrl:
@@ -319,15 +333,18 @@ class PaperCanvas(QWidget):
             self.stack_picked.emit(hit.id)
             self._arm_move(hit, event.position().toPoint(), collapse=False)
             return
+
         if shift:
             self.document.add_stack_to_selection(hit.id, layer_id)
             self.stack_picked.emit(hit.id)
             self._arm_move(hit, event.position().toPoint(), collapse=False)
             return
+
         grouped = hit.id in self.document.selected_stack_ids and len(self.document.selected_stack_ids) > 1
         if grouped:
             self._arm_move(hit, event.position().toPoint(), collapse=True)
             return
+
         self.document.select(hit.id, layer_id)
         self.stack_picked.emit(hit.id)
         self._arm_move(hit, event.position().toPoint(), collapse=False)
@@ -339,9 +356,11 @@ class PaperCanvas(QWidget):
             self._pan = self._pan_start + QPointF(delta)
             self.update()
             return
+
         if self._rotate_armed:
             self._drag_rotation(event)
             return
+
         if self._marquee:
             self._marquee_current = self.mm_from_widget(event.position().toPoint())
             moved = (event.position().toPoint() - self._drag_origin).manhattanLength() >= _CLICK_SLOP_PX
@@ -350,6 +369,7 @@ class PaperCanvas(QWidget):
                 self._apply_marquee(keep_anchor=True)
             self.update()
             return
+
         if not self._drag_armed:
             self._hover_cursor(self._pointer)
             self.update()
@@ -358,10 +378,12 @@ class PaperCanvas(QWidget):
         if not self._drag_noted and delta_px.manhattanLength() < _CLICK_SLOP_PX:
             self.update()
             return
+
         if not self._drag_noted:
             self.document.remember(coalesce_placement=True)
             self._drag_noted = True
             self._collapse_on_release = False
+
         scale = self._life_pixels_per_mm() * self._zoom
         shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         dx, dy = locked_delta(delta_px.x() / scale, delta_px.y() / scale, shift=shift)
@@ -371,6 +393,7 @@ class PaperCanvas(QWidget):
                 continue
             stack.x_mm = start.x() + dx
             stack.y_mm = start.y() + dy
+
         self._guide_x = None
         self._guide_y = None
         self._gap_guides = []
@@ -380,6 +403,7 @@ class PaperCanvas(QWidget):
                 lock_x=shift and dx == 0.0,
                 lock_y=shift and dy == 0.0,
             )
+
         self.document.notify_changed()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -387,14 +411,17 @@ class PaperCanvas(QWidget):
             self._panning = False
             self._hover_cursor(event.position().toPoint())
             return
+
         if event.button() != Qt.MouseButton.LeftButton:
             return
+
         if self._rotate_armed:
             self._rotate_armed = False
             self._rotate_noted = False
             self._hover_cursor(event.position().toPoint())
             self.update()
             return
+
         if self._marquee:
             if self._marquee_moved:
                 self._apply_marquee(keep_anchor=self._marquee_additive)
@@ -408,6 +435,7 @@ class PaperCanvas(QWidget):
             layer_id = hit.layers[0].id if hit.layers else None
             self.document.select(hit.id, layer_id)
             self.stack_picked.emit(hit.id)
+
         self._drag_armed = False
         self._press_stack = None
         self._collapse_on_release = False
@@ -429,11 +457,13 @@ class PaperCanvas(QWidget):
         """A corner of a selected stack offers a turn. The board itself still moves."""
         if self._panning or self._rotate_armed:
             return
+
         found = self._rotation_corner(self.mm_from_widget(pos))
         if found is not None:
             stack, index = found
             self.setCursor(rotate_cursor(self.devicePixelRatioF(), self._corner_turn(stack, index)))
             return
+
         if self._hit_stack(self.mm_from_widget(pos)) is not None:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
         else:
@@ -503,6 +533,7 @@ class PaperCanvas(QWidget):
     def _paint_marquee(self, painter: QPainter) -> None:
         if not self._marquee or not self._marquee_moved:
             return
+
         rect = QRectF(self._marquee_origin, self._marquee_current).normalized()
         painter.save()
         pen = QPen(STACK_HIGHLIGHT)
@@ -528,6 +559,7 @@ class PaperCanvas(QWidget):
         ]
         if not moving:
             return
+
         moving_x = Span(min(rect.left() for rect in moving), max(rect.right() for rect in moving))
         moving_y = Span(min(rect.top() for rect in moving), max(rect.bottom() for rect in moving))
         selected = {stack.id for stack in self.document.selected_stacks()}
@@ -563,9 +595,11 @@ class PaperCanvas(QWidget):
                 horizontal=False,
             )
         )
+
         for stack in self.document.selected_stacks():
             stack.x_mm += pull_x.delta
             stack.y_mm += pull_y.delta
+
         self._guide_x = pull_x.guide
         self._guide_y = pull_y.guide
         self._gap_guides = [*pull_x.gaps, *pull_y.gaps]
@@ -573,6 +607,7 @@ class PaperCanvas(QWidget):
     def _paint_guides(self, painter: QPainter) -> None:
         if self._guide_x is None and self._guide_y is None and not self._gap_guides:
             return
+
         painter.save()
         pen = QPen(_GUIDE)
         pen.setCosmetic(True)
@@ -582,6 +617,7 @@ class PaperCanvas(QWidget):
             painter.drawLine(QPointF(self._guide_x, -1.0e6), QPointF(self._guide_x, 1.0e6))
         if self._guide_y is not None:
             painter.drawLine(QPointF(-1.0e6, self._guide_y), QPointF(1.0e6, self._guide_y))
+
         scale = abs(painter.transform().m11())
         cap = 8.0 / scale if scale > 1.0e-6 else 0.0
         for mark in self._gap_guides:
@@ -607,9 +643,11 @@ class PaperCanvas(QWidget):
         # The bars are drawn over the page. A click there is the ruler, not a board.
         if pos.x() < RULER_PX or pos.y() < RULER_PX:
             return
+
         hit = self._hit_stack(self.mm_from_widget(pos))
         if hit is None:
             return
+
         self.stack_menu_requested.emit(hit.id, self.mapToGlobal(pos))
 
     def _hit_stack(self, mm: QPointF) -> BoardStack | None:

@@ -91,6 +91,7 @@ class SettingsDialog(QDialog):
         button_row.setContentsMargins(12, 10, 12, 0)
         button_row.addWidget(buttons)
         root.addLayout(button_row)
+
         self.resize(760, 540)
         self.setMinimumSize(640, 420)
 
@@ -106,6 +107,7 @@ class SettingsDialog(QDialog):
         if not scroll:
             self._stack.addWidget(page)
             return
+
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.Shape.NoFrame)
@@ -242,6 +244,7 @@ class SettingsDialog(QDialog):
     def _on_theme(self, theme_id: str, checked: bool) -> None:
         if not checked:
             return
+
         self.draft.theme = theme_id
         self._preview()
 
@@ -254,6 +257,7 @@ class SettingsDialog(QDialog):
         chosen = QColorDialog.getColor(QColor(self.draft.backdrop), self, "Space around the sheet")
         if not chosen.isValid():
             return
+
         self._set_backdrop(chosen.name())
 
     def _reset_backdrop(self) -> None:
@@ -277,10 +281,12 @@ class SettingsDialog(QDialog):
         self.draft.unit = FACTORY_UNIT
         self.draft.nudge_coarse_mm = FACTORY_NUDGE_COARSE_MM
         self.draft.nudge_fine_mm = FACTORY_NUDGE_FINE_MM
+
         for theme in THEMES:
             button = self.findChild(QPushButton, f"theme-{theme.id}")
             if button is not None:
                 button.setChecked(theme.id == FACTORY_THEME)
+
         self._unit.setCurrentText(FACTORY_UNIT)
         self._coarse.setValue(FACTORY_NUDGE_COARSE_MM)
         self._fine.setValue(FACTORY_NUDGE_FINE_MM)
@@ -296,12 +302,14 @@ class SettingsDialog(QDialog):
         focused = QApplication.focusWidget()
         if isinstance(focused, QLineEdit):
             focused.clearFocus()
+
         for preset in self._presets:
             error = preset_name_error(preset.name, [item.name for item in self._presets], ignore=preset.name)
             if error is not None:
                 self._paper_note.setText(error)
                 self.show_section("Sheet")
                 return
+
         self.draft.paper_presets = tuple(
             PaperPreset(preset.id, preset.name, preset.width_mm, preset.height_mm) for preset in self._presets
         )

@@ -74,12 +74,14 @@ def theme_palette(theme_id: str) -> QPalette:
             palette.setColor(group, role, color)
     for role, color in roles.items():
         palette.setColor(QPalette.ColorGroup.Disabled, role, color)
+
     for role in (
         QPalette.ColorRole.WindowText,
         QPalette.ColorRole.Text,
         QPalette.ColorRole.ButtonText,
     ):
         palette.setColor(QPalette.ColorGroup.Disabled, role, muted)
+
     return palette
 
 
@@ -87,6 +89,7 @@ def apply_theme(app: QApplication, theme_id: str) -> None:
     # The Windows style ignores most palette roles. Fusion paints the colours we set.
     if app.style().objectName().lower() != "fusion":
         app.setStyle("Fusion")
+
     palette = theme_palette(theme_id)
     _remember_caption(palette)
     app.setPalette(palette)
@@ -96,6 +99,7 @@ def apply_theme(app: QApplication, theme_id: str) -> None:
     _install_caption_filter(app)
     dark = palette.color(QPalette.ColorRole.Window).value() < 140
     app.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
+
     for widget in app.topLevelWidgets():
         _paint_title_bar(widget)
         # Qt applies the system caption after setColorScheme returns. Paint again once that settles.
@@ -114,6 +118,7 @@ def _refresh_palette_styles(app: QApplication) -> None:
         sheet = widget.styleSheet()
         if "palette(" not in sheet:
             continue
+
         widget.setAttribute(Qt.WidgetAttribute.WA_SetPalette, False)
         widget.setStyleSheet(sheet)
 
@@ -128,6 +133,7 @@ class _CaptionFilter(QObject):
             and watched.isWindow()
         ):
             QTimer.singleShot(0, watched, lambda widget=watched: _paint_title_bar(widget))
+
         return False
 
 
@@ -135,6 +141,7 @@ def _install_caption_filter(app: QApplication) -> None:
     global _caption_filter
     if _caption_filter is not None:
         return
+
     _caption_filter = _CaptionFilter(app)
     app.installEventFilter(_caption_filter)
 
@@ -143,11 +150,13 @@ def _paint_title_bar(widget: QWidget) -> None:
     """Match the Windows caption to the theme. The system theme would otherwise win."""
     if sys.platform != "win32" or not widget.isWindow():
         return
+
     app = QApplication.instance()
     if not isinstance(app, QApplication) or app.platformName() == "offscreen":
         return
     if widget.metaObject().className() in {"QFileDialog", "QColorDialog"}:
         return
+
     fill = _colorref(_caption_fill)
     ink = _colorref(_caption_text)
     dark = 1 if _caption_fill.value() < 140 else 0
@@ -167,6 +176,7 @@ def _dwm(hwnd: int, attribute: int, value: int) -> None:
     lib = _dwmapi()
     if lib is None:
         return
+
     import ctypes
 
     data = ctypes.c_uint(value)
@@ -177,11 +187,13 @@ def _dwmapi():
     global _dwm_lib
     if _dwm_lib is not None:
         return _dwm_lib
+
     try:
         import ctypes
         from ctypes import wintypes
     except ImportError:
         return None
+
     lib = ctypes.WinDLL("dwmapi")
     lib.DwmSetWindowAttribute.argtypes = [
         wintypes.HWND,

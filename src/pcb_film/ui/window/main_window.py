@@ -78,6 +78,7 @@ def _inside_window(watched: QObject, window: QWidget) -> bool:
     while widget is not None:
         if widget is window:
             return True
+
         widget = widget.parentWidget()
     return False
 
@@ -87,6 +88,7 @@ def _inside_spin_box(watched: QObject) -> bool:
     while widget is not None:
         if isinstance(widget, QAbstractSpinBox):
             return True
+
         widget = widget.parentWidget()
     return False
 
@@ -209,6 +211,7 @@ class MainWindow(QMainWindow):
             sequences = self._preferences.sequences(command_id)
             if not sequences:
                 continue
+
             # One object owns both chords. A second shortcut on the same chord never fires.
             shortcut = QShortcut(self)
             shortcut.setKeys(sequences)
@@ -220,11 +223,13 @@ class MainWindow(QMainWindow):
         for command in COMMANDS:
             if command.nudge is None:
                 continue
+
             step_x, step_y = command.nudge
             for text in self._preferences.shortcuts.get(command.id, ("", "")):
                 shifted = with_shift(text)
                 if not shifted:
                     continue
+
                 built.append(self._nudge_shortcut(text, step_x * coarse, step_y * coarse))
                 built.append(self._nudge_shortcut(shifted, step_x * fine, step_y * fine))
         self._stack_shortcuts = tuple(built)
@@ -244,22 +249,27 @@ class MainWindow(QMainWindow):
             return False
         if not _inside_window(watched, self):
             return False
+
         chord = portable_chord(event)
         if chord in self._preferences.chords("next-sheet"):
             self._cycle_sheet(1)
             return True
+
         if chord in self._preferences.chords("previous-sheet"):
             self._cycle_sheet(-1)
             return True
+
         return False
 
     def _cycle_sheet(self, delta: int) -> None:
         count = self.tabs.count()
         if count < 2:
             return
+
         current = self.tabs.currentIndex()
         if current < 0:
             return
+
         self.tabs.setCurrentIndex((current + delta) % count)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
@@ -267,6 +277,7 @@ class MainWindow(QMainWindow):
         # including while a name or number box is focused.
         if self._cycle_from_key(watched, event):
             return True
+
         if (
             event.type() == QEvent.Type.ShortcutOverride
             and isinstance(event, QKeyEvent)
@@ -275,6 +286,7 @@ class MainWindow(QMainWindow):
         ):
             event.accept()
             return True
+
         if (
             event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
             and isinstance(event, QDropEvent)
@@ -285,6 +297,7 @@ class MainWindow(QMainWindow):
                 take_drop(self, event, watched)
             event.acceptProposedAction()
             return True
+
         return super().eventFilter(watched, event)
 
     def _undo(self) -> None:
@@ -416,6 +429,7 @@ class MainWindow(QMainWindow):
         # The toolbar box saves on its own. While this dialog is up, Cancel must be able to put it back.
         self._persist_unit = False
         dialog = SettingsDialog(before, self._preview_settings, self)
+
         try:
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
         finally:
@@ -423,6 +437,7 @@ class MainWindow(QMainWindow):
         if not accepted:
             self._preview_settings(before.theme, before.backdrop, before.unit)
             return
+
         self._preferences = dialog.draft.snapshot()
         self._preferences.save()
         self._apply_paper_preset_edits(before.paper_presets, self._preferences.paper_presets)
@@ -445,6 +460,7 @@ class MainWindow(QMainWindow):
     def _on_custom_size(self) -> None:
         if self.document.page.preset != "Custom":
             return
+
         self.document.remember(coalesce_placement=True)
         self.document.page.set_custom(self._paper_mm(self.width_spin), self._paper_mm(self.height_spin))
         self.document.notify_changed()
@@ -466,12 +482,14 @@ class MainWindow(QMainWindow):
             match = next((preset for preset in before if preset.name == page.preset), None)
             if match is None:
                 continue
+
             updated = current.get(match.id)
             if updated is None:
                 page.preset = "Custom"
                 page.landscape = False
                 sheet.document.notify_changed()
                 continue
+
             resized = (updated.width_mm, updated.height_mm) != (match.width_mm, match.height_mm)
             if resized:
                 landscape = page.landscape
@@ -481,6 +499,7 @@ class MainWindow(QMainWindow):
                 sheet.document.remember_snapshot(undo)
                 sheet.document.notify_changed()
                 continue
+
             if updated.name != match.name:
                 page.preset = updated.name
                 sheet.document.notify_changed()
@@ -489,6 +508,7 @@ class MainWindow(QMainWindow):
         paths, _filter = QFileDialog.getOpenFileNames(self, "Import Gerber / drill files", "", GERBER_FILTER)
         if not paths:
             return
+
         try:
             self.document.add_files([Path(path) for path in paths], new_stack=False)
         except GerberLoadError as exc:
@@ -508,6 +528,7 @@ class MainWindow(QMainWindow):
     def _project_path(self) -> Path | None:
         if self._active is None:
             return None
+
         return self._active.path
 
     @_project_path.setter
@@ -518,6 +539,7 @@ class MainWindow(QMainWindow):
         if self._active is None:
             self.setWindowTitle("PCB Film")
             return
+
         self.setWindowTitle(f"{self._label(self._active)} — PCB Film")
 
     def _new_sheet(self) -> None:
@@ -529,6 +551,7 @@ class MainWindow(QMainWindow):
         path, _selected = QFileDialog.getOpenFileName(self, "Open", "", PROJECT_FILTER)
         if not path:
             return
+
         self.open_project(Path(path))
 
     def open_project(self, path: Path) -> bool:
@@ -541,12 +564,14 @@ class MainWindow(QMainWindow):
                     self.tabs.setCurrentIndex(index)
                     self._recent.remember(resolved)
                     return True
+
         try:
             loaded = load_project(path)
             adopt_user_preset(loaded.page, self._preferences.paper_presets)
         except (ProjectFileError, OSError) as exc:
             QMessageBox.warning(self, "Could not open", str(exc))
             return False
+
         if resolved is not None:
             self._recent.remember(resolved)
         if self._active is not None and self._active.path is None and not self.document.is_dirty():
@@ -558,6 +583,7 @@ class MainWindow(QMainWindow):
             self._refresh_tabs()
             self._refresh_title()
             return True
+
         document = FilmDocument()
         document.replace_sheet(loaded.page, loaded.stacks, loaded.stack_serial)
         self._add_sheet(document, resolved)
@@ -568,8 +594,10 @@ class MainWindow(QMainWindow):
     def _save(self) -> bool:
         if self._project_path is None:
             return self._save_as()
+
         if not self.document.is_dirty():
             return True
+
         return self._write_project(self._project_path)
 
     def _save_as(self) -> bool:
@@ -577,6 +605,7 @@ class MainWindow(QMainWindow):
         path = self._pick_save_path("Save As" if self._project_path is not None else "Save", suggested)
         if path is None:
             return False
+
         return self._write_project(path)
 
     def _pick_save_path(self, title: str, suggested: str) -> Path | None:
@@ -587,9 +616,11 @@ class MainWindow(QMainWindow):
         dialog.selectFile(suggested)
         if not dialog.exec():
             return None
+
         chosen = dialog.selectedFiles()
         if not chosen:
             return None
+
         path = Path(chosen[0])
         if path.suffix.lower() != ".pcbf":
             path = Path(f"{path}.pcbf")
@@ -601,6 +632,7 @@ class MainWindow(QMainWindow):
         except (OSError, ProjectFileError) as exc:
             QMessageBox.warning(self, "Could not save", str(exc))
             return False
+
         self._project_path = path
         self.document.mark_clean()
         self._recent.remember(path)
@@ -612,6 +644,7 @@ class MainWindow(QMainWindow):
         """True when the window may replace the sheet. Cancel and a failed save stay put."""
         if not self.document.is_dirty():
             return True
+
         name = "Untitled" if self._project_path is None else self._project_path.name
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
@@ -629,8 +662,10 @@ class MainWindow(QMainWindow):
         choice = box.exec()
         if choice == QMessageBox.StandardButton.Discard:
             return True
+
         if choice == QMessageBox.StandardButton.Save:
             return self._save()
+
         return False
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
@@ -640,9 +675,11 @@ class MainWindow(QMainWindow):
         if app is not None and app.platformName() == "offscreen":
             event.accept()
             return
+
         for index in range(self.tabs.count()):
             if not self._sheet_at(index).document.is_dirty():
                 continue
+
             self.tabs.setCurrentIndex(index)
             if not self._confirm_discard():
                 event.ignore()
@@ -659,6 +696,7 @@ class MainWindow(QMainWindow):
     def _add_sheet(self, document: FilmDocument, path: Path | None) -> OpenSheet:
         sheet = self._new_open_sheet(document, path)
         self._guard = True
+
         try:
             index = self.tabs.addTab("")
             self.tabs.setTabData(index, sheet.token)
@@ -675,13 +713,16 @@ class MainWindow(QMainWindow):
     def _close_tab(self, index: int) -> None:
         if index < 0 or index >= self.tabs.count():
             return
+
         if self.tabs.currentIndex() != index:
             self.tabs.setCurrentIndex(index)
         if not self._confirm_discard():
             return
+
         sheet = self._sheet_at(index)
         sheet.document.dirty_changed.disconnect(self._on_sheet_dirty)
         self._guard = True
+
         try:
             self.tabs.removeTab(index)
         finally:
@@ -691,6 +732,7 @@ class MainWindow(QMainWindow):
             self._active = None
             self._show_home()
             return
+
         if sheet is self._active:
             self._active = self._sheet_at(self.tabs.currentIndex())
             self._show_active()
@@ -699,9 +741,11 @@ class MainWindow(QMainWindow):
     def _on_tab_changed(self, index: int) -> None:
         if self._guard or index < 0:
             return
+
         sheet = self._sheet_at(index)
         if sheet is self._active:
             return
+
         self._store_view()
         self._active = sheet
         self._show_active()
@@ -719,6 +763,7 @@ class MainWindow(QMainWindow):
         if sheet is None:
             self._show_home()
             return
+
         self._pages.setCurrentWidget(self._workspace)
         self._sync_sheet_actions(True)
         self._watch_sheet(sheet.document)
@@ -766,6 +811,7 @@ class MainWindow(QMainWindow):
         if self._active is None or document is None:
             self._array_action.setEnabled(False)
             return
+
         self._array_action.setEnabled(any(eligible_stack(stack) for stack in document.selected_stacks()))
 
     def _open_array(self) -> None:
@@ -776,14 +822,17 @@ class MainWindow(QMainWindow):
     def _show_array(self) -> None:
         if self._active is None:
             return
+
         if not any(eligible_stack(stack) for stack in self.document.selected_stacks()):
             return
+
         ArrayDialog(self.document, self._unit, self).exec()
 
     def _store_view(self) -> None:
         sheet = self._active
         if sheet is None:
             return
+
         sheet.fitted, sheet.zoom, sheet.pan_x, sheet.pan_y = self.canvas.capture_view()
         sheet.collapsed = self.explorer.collapsed_ids()
 
@@ -817,6 +866,7 @@ class MainWindow(QMainWindow):
     def _print(self) -> None:
         if self._active is None:
             return
+
         if print_document(self.document, self):
             QMessageBox.information(self, "Print", FIT_TO_PAGE_REMINDER)
 

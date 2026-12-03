@@ -98,6 +98,7 @@ class FileExplorer(QWidget):
             self.document = document
             self.document.structure_changed.connect(self.refresh)
             self.document.selection_changed.connect(self._sync_selection)
+
         self._collapsed = set(collapsed or ())
         self._collapsed &= {stack.id for stack in document.stacks}
         self.refresh()
@@ -108,6 +109,7 @@ class FileExplorer(QWidget):
         live = {stack.id for stack in self.document.stacks}
         self._collapsed &= live
         self.list.clear()
+
         for stack in self.document.stacks:
             collapsed = stack.id in self._collapsed
             header = QListWidgetItem(shorten_file_name(stack.name))
@@ -131,6 +133,7 @@ class FileExplorer(QWidget):
                 self.list.addItem(empty)
             for layer in stack.layers:
                 self.list.addItem(self._layer_item(stack, layer))
+
         self.list.verticalScrollBar().setValue(scroll)
         self._refreshing = False
         self._sync_selection()
@@ -139,6 +142,7 @@ class FileExplorer(QWidget):
         stack = self.document.stack_by_id(item.data(ROLE_STACK))
         if stack is None:
             return
+
         layer_id = item.data(ROLE_LAYER)
         if layer_id:
             layer = stack.layer_by_id(layer_id)
@@ -149,6 +153,7 @@ class FileExplorer(QWidget):
         else:
             self.document.remember()
             stack.visible = not stack.visible
+
         self.document.notify_structure()
 
     def _toggle_collapsed(self, stack_id: str) -> None:
@@ -188,11 +193,13 @@ class FileExplorer(QWidget):
             stack = next((item for item in self.document.stacks if item.layer_by_id(layer_id)), None)
         if stack is None:
             return
+
         noted = self.document.remember()
         if not stack.move_layer_before(layer_id, new_index):
             if noted:
                 self.document.discard_checkpoint()
             return
+
         self.document.focus_stack(stack.id, layer_id)
         self.document.notify_structure()
 
@@ -202,6 +209,7 @@ class FileExplorer(QWidget):
             self.document.focus_stack(stack_id, None)
         else:
             self.document.select(stack_id, None)
+
         menu = QMenu(self)
         self._stack_menu(menu, fold=False)
         menu.exec(global_pos)
@@ -210,11 +218,13 @@ class FileExplorer(QWidget):
         item = self.list.itemAt(pos)
         if item is None or item.data(ROLE_STACK) is None:
             return
+
         menu = self.menu_for(item)
         menu.exec(self.list.viewport().mapToGlobal(pos))
 
     def menu_for(self, item: QListWidgetItem) -> QMenu:
         self._select_item(item)
+
         menu = QMenu(self)
         if item.data(ROLE_LAYER):
             self._file_menu(menu)
@@ -237,12 +247,14 @@ class FileExplorer(QWidget):
         invert = menu.addAction("Invert files")
         invert.setEnabled(any(stack.layers for stack in self.document.selected_stacks()))
         invert.triggered.connect(self.document.invert_selected_files)
+
         stacks = self.document.selected_stacks()
         # Folding is a list control. A right-click on the board leaves it out.
         if fold:
             folded = bool(stacks) and all(stack.id in self._collapsed for stack in stacks)
             fold_action = menu.addAction("Expand" if folded else "Collapse")
             fold_action.triggered.connect(lambda: self._set_collapsed([stack.id for stack in stacks], not folded))
+
         add_file = menu.addAction("Add file")
         add_file.triggered.connect(self.add_files_requested.emit)
         count = len(self.document.selected_stacks())
@@ -251,6 +263,7 @@ class FileExplorer(QWidget):
         lookup = self._shortcut_for
         if lookup is not None:
             remove.setShortcuts(lookup("delete"))
+
         menu.addSeparator()
         self._clipboard_actions(
             menu,
@@ -261,6 +274,7 @@ class FileExplorer(QWidget):
             copy_keys=None if lookup is None else lookup("copy"),
             paste_keys=None if lookup is None else lookup("paste"),
         )
+
         array_action = menu.addAction("Array")
         if lookup is not None:
             array_action.setShortcuts(lookup("array"))
@@ -271,6 +285,7 @@ class FileExplorer(QWidget):
         self._visible_action(menu, self._selected_layer_visible(), self._set_layer_visible)
         remove = menu.addAction("Remove file")
         remove.triggered.connect(self.document.remove_selected_layer)
+
         menu.addSeparator()
         self._clipboard_actions(
             menu,
@@ -279,6 +294,7 @@ class FileExplorer(QWidget):
             duplicate=self.document.duplicate_selected_layer,
             can_paste=self.document.has_layer_clipboard(),
         )
+
         menu.addSeparator()
         stack = self.document.selected_stack()
         layer = self.document.selected_layer()
@@ -312,15 +328,18 @@ class FileExplorer(QWidget):
         stacks = self.document.selected_stacks()
         if not stacks or all(stack.visible == checked for stack in stacks):
             return
+
         self.document.remember()
         for stack in stacks:
             stack.visible = checked
+
         self.document.notify_structure()
 
     def _set_layer_visible(self, checked: bool) -> None:
         layer = self.document.selected_layer()
         if layer is None or layer.visible == checked:
             return
+
         self.document.remember()
         layer.visible = checked
         self.document.notify_structure()
@@ -340,11 +359,13 @@ class FileExplorer(QWidget):
         if copy_keys is not None:
             copy_action.setShortcuts(copy_keys)
         copy_action.triggered.connect(copy)
+
         paste_action = menu.addAction("Paste")
         if paste_keys is not None:
             paste_action.setShortcuts(paste_keys)
         paste_action.setEnabled(can_paste)
         paste_action.triggered.connect(paste)
+
         duplicate_action = menu.addAction("Copy and paste")
         duplicate_action.triggered.connect(duplicate)
 
@@ -356,6 +377,7 @@ class FileExplorer(QWidget):
         chosen: QListWidgetItem | None = None
         header: QListWidgetItem | None = None
         seen_header: set[str] = set()
+
         for row in range(self.list.count()):
             item = self.list.item(row)
             stack_id = item.data(ROLE_STACK)
@@ -382,21 +404,25 @@ class FileExplorer(QWidget):
                 item.setBackground(_GROUP_BACKGROUND)
             else:
                 item.setData(Qt.ItemDataRole.BackgroundRole, None)
+
         # A folded stack has no file row, so the header stands in for the selection.
         if chosen is None:
             chosen = header
             if header is not None and target_stack in chosen_ids:
                 header.setBackground(_GROUP_BACKGROUND)
+
         if chosen is not None:
             self.list.setCurrentItem(chosen)
         elif not chosen_ids:
             self.list.setCurrentItem(None)
+
         self._refreshing = False
 
     def _on_multi_clicked(self, item: QListWidgetItem, modifiers: int) -> None:
         stack_id = item.data(ROLE_STACK)
         if not stack_id:
             return
+
         layer_id = item.data(ROLE_LAYER)
         flags = Qt.KeyboardModifier(modifiers)
         if flags & Qt.KeyboardModifier.ShiftModifier:
@@ -406,12 +432,14 @@ class FileExplorer(QWidget):
                 additive=bool(flags & Qt.KeyboardModifier.ControlModifier),
             )
             return
+
         if flags & Qt.KeyboardModifier.ControlModifier:
             self.document.toggle_stack(stack_id, layer_id)
 
     def _on_current_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         if self._refreshing or current is None:
             return
+
         stack_id = current.data(ROLE_STACK)
         layer_id = current.data(ROLE_LAYER)
         modifiers = QApplication.keyboardModifiers()

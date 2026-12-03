@@ -39,6 +39,7 @@ class FilmDocument(QObject):
     def selected_stack(self) -> BoardStack | None:
         if self.selected_stack_id is None:
             return None
+
         return self.stack_by_id(self.selected_stack_id)
 
     def selected_stacks(self) -> list[BoardStack]:
@@ -49,6 +50,7 @@ class FilmDocument(QObject):
         stack = self.selected_stack()
         if stack is None or self.selected_layer_id is None:
             return None
+
         return stack.layer_by_id(self.selected_layer_id)
 
     def stack_by_id(self, stack_id: str) -> BoardStack | None:
@@ -84,6 +86,7 @@ class FilmDocument(QObject):
         if not self.stacks:
             self.select(None, None)
             return
+
         primary = self.selected_stack_id
         if primary not in {stack.id for stack in self.stacks}:
             primary = self.stacks[-1].id
@@ -109,6 +112,7 @@ class FilmDocument(QObject):
                 anchor = primary
             self._set_selection(remaining, primary, layer, anchor=anchor)
             return
+
         anchor = self._selection_anchor_id if self._selection_anchor_id in self.selected_stack_ids else stack_id
         self._set_selection([*self.selected_stack_ids, stack_id], stack_id, layer_id, anchor=anchor)
 
@@ -135,6 +139,7 @@ class FilmDocument(QObject):
             else:
                 self.select(stack_id, layer_id)
             return
+
         start, end = sorted((ids.index(anchor), ids.index(stack_id)))
         ranged = ids[start : end + 1]
         if additive:
@@ -173,6 +178,7 @@ class FilmDocument(QObject):
         ordered = [stack.id for stack in self.stacks if stack.id in chosen]
         if primary_id not in ordered:
             primary_id = ordered[-1] if ordered else None
+
         resolved_layer: str | None = None
         if primary_id is not None:
             stack = self.stack_by_id(primary_id)
@@ -180,12 +186,14 @@ class FilmDocument(QObject):
                 resolved_layer = layer_id
             elif stack is not None and stack.layers:
                 resolved_layer = stack.layers[0].id
+
         if anchor is _KEEP:
             anchor_id = self._selection_anchor_id
             if anchor_id not in ordered:
                 anchor_id = primary_id
         else:
             anchor_id = anchor if isinstance(anchor, str) and anchor in ordered else primary_id
+
         if (
             ordered == self.selected_stack_ids
             and primary_id == self.selected_stack_id
@@ -193,6 +201,7 @@ class FilmDocument(QObject):
             and anchor_id == self._selection_anchor_id
         ):
             return False
+
         self.selected_stack_ids = ordered
         self.selected_stack_id = primary_id
         self.selected_layer_id = resolved_layer
@@ -204,6 +213,7 @@ class FilmDocument(QObject):
         was = self.is_dirty()
         if not self._history.checkpoint(self._capture(), coalesce_placement=coalesce_placement):
             return False
+
         self._emit_dirty(was)
         return True
 
@@ -211,6 +221,7 @@ class FilmDocument(QObject):
         was = self.is_dirty()
         if not self._history.discard():
             return
+
         self._emit_dirty(was)
 
     def snapshot(self) -> tuple:
@@ -223,6 +234,7 @@ class FilmDocument(QObject):
         preset, landscape = page.preset, page.landscape
         page.preset = "Custom"
         page.landscape = False
+
         try:
             return self._capture()
         finally:
@@ -238,12 +250,14 @@ class FilmDocument(QObject):
         was = self.is_dirty()
         if not self._history.checkpoint_before(before):
             return
+
         self._emit_dirty(was)
 
     def select_ids(self, stack_ids: list[str]) -> bool:
         """Select these stacks. The last one is the primary."""
         if not stack_ids:
             return False
+
         changed = self._assign_selection(stack_ids, stack_ids[-1], None, anchor=stack_ids[0])
         if changed:
             self.selection_changed.emit()
@@ -252,10 +266,12 @@ class FilmDocument(QObject):
     def undo(self) -> bool:
         if not self._history.can_undo():
             return False
+
         was = self.is_dirty()
         snap = self._history.undo(self._capture())
         if snap is None:
             return False
+
         self._emit_dirty(was)
         self._apply(snap)
         return True
@@ -263,10 +279,12 @@ class FilmDocument(QObject):
     def redo(self) -> bool:
         if not self._history.can_redo():
             return False
+
         was = self.is_dirty()
         snap = self._history.redo(self._capture())
         if snap is None:
             return False
+
         self._emit_dirty(was)
         self._apply(snap)
         return True
@@ -293,10 +311,12 @@ class FilmDocument(QObject):
 
     def _apply(self, snap: tuple) -> None:
         self._history.restoring = True
+
         try:
             self._restore(snap)
         finally:
             self._history.restoring = False
+
         self.notify_structure()
         self.selection_changed.emit()
 
@@ -346,6 +366,7 @@ class FilmDocument(QObject):
             selected_ids,
             anchor_id,
         ) = snap
+
         restored: list[BoardStack] = []
         for (
             stack,
@@ -379,6 +400,7 @@ class FilmDocument(QObject):
             stack.show_crop_marks = show_crop_marks
             stack.visible = stack_visible
             restored.append(stack)
+
         self.stacks = restored
         self._stack_serial = serial
         self.page.preset = preset
@@ -405,6 +427,7 @@ class FilmDocument(QObject):
         stack = None
         if not new_stack:
             stack = self.stack_by_id(stack_id) if stack_id is not None else self.selected_stack()
+
         if stack is None:
             stack = BoardStack(name=f"Stack {self._stack_serial}")
             self._stack_serial += 1
@@ -413,6 +436,7 @@ class FilmDocument(QObject):
             stack.x_mm = 10.0 + index * 8.0
             stack.y_mm = 10.0 + index * 8.0
             self.stacks.append(stack)
+
         added = stack.add_files(paths)
         layer_id = added[-1].id if added else None
         self._assign_selection([stack.id], stack.id, layer_id, anchor=stack.id)
@@ -429,6 +453,7 @@ class FilmDocument(QObject):
         stack.y_mm = 10.0 + index * 8.0
         self.stacks.append(stack)
         self._assign_selection([stack.id], stack.id, None, anchor=stack.id)
+
         self.notify_structure()
         self.selection_changed.emit()
         return stack
@@ -438,10 +463,12 @@ class FilmDocument(QObject):
         stacks = [stack for stack in self.selected_stacks() if stack.layers]
         if not stacks:
             return False
+
         self.remember()
         for stack in stacks:
             for layer in stack.layers:
                 layer.invert = not layer.invert
+
         self.notify_structure()
         return True
 
@@ -450,10 +477,12 @@ class FilmDocument(QObject):
         stacks = self.selected_stacks()
         if not stacks or (dx_mm == 0.0 and dy_mm == 0.0):
             return False
+
         self.remember(coalesce_placement=True)
         for stack in stacks:
             stack.x_mm += dx_mm
             stack.y_mm += dy_mm
+
         self.notify_changed()
         return True
 
@@ -462,11 +491,13 @@ class FilmDocument(QObject):
         layer = self.selected_layer()
         if stack is None or layer is None:
             return False
+
         noted = self.remember()
         if not stack.move_layer(layer.id, delta):
             if noted:
                 self.discard_checkpoint()
             return False
+
         self.notify_structure()
         return True
 
@@ -477,6 +508,7 @@ class FilmDocument(QObject):
         sources = self.selected_stacks()
         if not sources:
             return False
+
         # Snapshot now, so a later edit of the originals is not what gets pasted.
         self._stack_clipboard = tuple(source.clone() for source in sources)
         self.stack_clipboard_changed.emit()
@@ -485,12 +517,14 @@ class FilmDocument(QObject):
     def paste_stack(self) -> list[BoardStack]:
         if not self._stack_clipboard:
             return []
+
         return place_stack_copies(self, self._stack_clipboard)
 
     def duplicate_selected_stack(self) -> list[BoardStack]:
         sources = self.selected_stacks()
         if not sources:
             return []
+
         return place_stack_copies(self, sources)
 
     def has_layer_clipboard(self) -> bool:
@@ -500,6 +534,7 @@ class FilmDocument(QObject):
         layer = self.selected_layer()
         if layer is None:
             return False
+
         self._layer_clipboard = clone_layer(layer)
         return True
 
@@ -508,6 +543,7 @@ class FilmDocument(QObject):
         stack = self.selected_stack()
         if source is None or stack is None:
             return None
+
         return place_layer_copy(self, source, stack, self.selected_layer_id, _KEEP)
 
     def duplicate_selected_layer(self) -> FilmLayer | None:
@@ -515,12 +551,14 @@ class FilmDocument(QObject):
         stack = self.selected_stack()
         if layer is None or stack is None:
             return None
+
         return place_layer_copy(self, layer, stack, layer.id, _KEEP)
 
     def remove_selected_stack(self) -> None:
         chosen = {stack.id for stack in self.selected_stacks()}
         if not chosen:
             return
+
         self.remember()
         neighbor = self._neighbor_after_removal(chosen)
         self.stacks = [item for item in self.stacks if item.id not in chosen]
@@ -528,6 +566,7 @@ class FilmDocument(QObject):
             self._assign_selection([], None, None, anchor=None)
         else:
             self._assign_selection([neighbor.id], neighbor.id, None, anchor=neighbor.id)
+
         self.notify_structure()
         self.selection_changed.emit()
 
@@ -538,6 +577,7 @@ class FilmDocument(QObject):
         )
         if last_removed is None:
             return None
+
         for stack in self.stacks[last_removed + 1 :]:
             if stack.id not in removed:
                 return stack
@@ -550,6 +590,7 @@ class FilmDocument(QObject):
         stack = self.selected_stack()
         if stack is None or self.selected_layer_id is None:
             return
+
         self.remember()
         stack.remove_layer(self.selected_layer_id)
         if stack.layers:
@@ -564,6 +605,7 @@ class FilmDocument(QObject):
                 self._assign_selection([fallback.id], fallback.id, None, anchor=fallback.id)
             else:
                 self._assign_selection([], None, None, anchor=None)
+
         self.notify_structure()
         self.selection_changed.emit()
 
@@ -572,8 +614,10 @@ class FilmDocument(QObject):
         self.page = FilmPage()
         self.stacks = []
         self._stack_serial = 1
+
         self._reset_undo()
         self._assign_selection([], None, None, anchor=None)
+
         self.notify_structure()
         self.selection_changed.emit()
 
@@ -582,8 +626,10 @@ class FilmDocument(QObject):
         self.page = page
         self.stacks = list(stacks)
         self._stack_serial = stack_serial
+
         self._reset_undo()
         self._assign_selection([], None, None, anchor=None)
+
         self.notify_structure()
         self.selection_changed.emit()
 

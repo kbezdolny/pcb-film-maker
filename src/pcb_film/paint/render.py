@@ -78,9 +78,11 @@ def _primitive_local_bounds(primitive, bounds: Bounds) -> QRectF | None:
     box = primitive.bounding_box()
     if not box:
         return None
+
     (x0, y0), (x1, y1) = box
     if x0 is None or y0 is None or x1 is None or y1 is None:
         return None
+
     left = float(min(x0, x1)) - bounds[0]
     right = float(max(x0, x1)) - bounds[0]
     top = bounds[3] - float(max(y0, y1))
@@ -97,11 +99,13 @@ def layer_shapes(layer: FilmLayer, bounds: Bounds) -> tuple[_Shape, ...]:
     cached = getattr(layer, "_shapes", None)
     if cached is not None and cached[0] == key:
         return cached[1]
+
     shapes: list[_Shape] = []
     for primitive in layer_primitives(layer):
         path = primitive_path(primitive, bounds)
         if path.isEmpty():
             continue
+
         rect = _primitive_local_bounds(primitive, bounds)
         if rect is None:
             rect = path.boundingRect()
@@ -132,12 +136,15 @@ def primitive_path(primitive, bounds: Bounds) -> QPainterPath:
     if isinstance(primitive, Circle):
         if primitive.r <= 0:
             return path
+
         path.addEllipse(_map_gerber_point(bounds, primitive.x, primitive.y), primitive.r, primitive.r)
         return path
+
     polygon = primitive if isinstance(primitive, ArcPoly) else primitive.to_arc_poly()
     outline = polygon.approximate_arcs(max_error=0.01).outline
     if len(outline) < 3:
         return path
+
     path.moveTo(_map_gerber_point(bounds, outline[0][0], outline[0][1]))
     for x, y in outline[1:]:
         path.lineTo(_map_gerber_point(bounds, x, y))
@@ -179,6 +186,7 @@ def stack_contains_page_point(stack: BoardStack, point: QPointF, slop_mm: float 
     polygon = stack_page_polygon(stack)
     if polygon.containsPoint(point, Qt.FillRule.OddEvenFill):
         return True
+
     for vertex in polygon:
         dx = vertex.x() - point.x()
         dy = vertex.y() - point.y()
@@ -206,6 +214,7 @@ def stack_drawing_bounds(stack: BoardStack) -> QRectF:
     width, height = stack.size_mm()
     if width <= 0 or height <= 0:
         return QRectF()
+
     left, top, right, bottom = 0.0, 0.0, width, height
     if stack.show_frame:
         pen = max(0.05, stack.frame_width_mm)
@@ -238,6 +247,7 @@ def drawing_bounds(stacks: Sequence[BoardStack]) -> QRectF:
         rect = stack_drawing_bounds(stack)
         if rect.isEmpty():
             continue
+
         united = rect if united.isEmpty() else united.united(rect)
     return united
 
@@ -246,6 +256,7 @@ def stack_intersects_page_rect(stack: BoardStack, rect: QRectF) -> bool:
     """True when the stack's placed outline meets the page rectangle, including containment."""
     if rect.isEmpty():
         return False
+
     outline = QPainterPath()
     outline.addPolygon(stack_page_polygon(stack))
     region = QPainterPath()
@@ -286,6 +297,7 @@ def paint_stack_artwork_local(painter: QPainter, stack: BoardStack, cull: QRectF
     width, height = stack.size_mm()
     if width <= 0 or height <= 0:
         return
+
     bounds = stack.crop_bounds_mm()
     local_rect = QRectF(0.0, 0.0, width, height)
     painter.save()
@@ -299,6 +311,7 @@ def paint_stack_artwork_local(painter: QPainter, stack: BoardStack, cull: QRectF
     for layer in stack.layers:
         if not layer.visible:
             continue
+
         paint_layer(painter, layer, bounds, local_rect, cull=cull)
     painter.restore()
 
@@ -307,6 +320,7 @@ def paint_stack_artwork(painter: QPainter, stack: BoardStack) -> None:
     width, height = stack.size_mm()
     if width <= 0 or height <= 0:
         return
+
     painter.save()
     painter.setTransform(stack_page_transform(stack), True)
     paint_stack_artwork_local(painter, stack)
@@ -321,6 +335,7 @@ def rasterize_stack_artwork(stack: BoardStack, region: QRectF, pixels_per_mm: fl
         image = QImage(1, 1, QImage.Format.Format_ARGB32_Premultiplied)
         image.fill(Qt.GlobalColor.transparent)
         return image
+
     pixel_w = max(1, int(math.ceil(width * pixels_per_mm - 1e-9)))
     pixel_h = max(1, int(math.ceil(height * pixels_per_mm - 1e-9)))
     image = QImage(pixel_w, pixel_h, QImage.Format.Format_ARGB32_Premultiplied)
@@ -333,6 +348,7 @@ def rasterize_stack_artwork(stack: BoardStack, region: QRectF, pixels_per_mm: fl
         and region.bottom() >= board_h - 1e-4
     )
     painter = QPainter(image)
+
     try:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         painter.scale(pixel_w / width, pixel_h / height)
@@ -347,6 +363,7 @@ def paint_stack_overlays(painter: QPainter, stack: BoardStack) -> None:
     width, height = stack.size_mm()
     if width <= 0 or height <= 0:
         return
+
     painter.save()
     painter.setTransform(stack_page_transform(stack), True)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -388,6 +405,7 @@ def outline_frame_path(loops: Sequence[Sequence[Point]], width_mm: float) -> QPa
     for loop in loops:
         if len(loop) < 3:
             continue
+
         result.addPath(_frame_band(loop, pen))
     return result
 
@@ -396,6 +414,7 @@ def _frame_band(loop: Sequence[Point], width_mm: float) -> QPainterPath:
     found = _FRAME_BANDS.get(id(loop))
     if found is not None and found[0] is loop and found[1] == width_mm:
         return found[2]
+
     outer = offset_outward(loop, width_mm)
     path = QPainterPath()
     if len(outer) >= 3:
@@ -437,6 +456,7 @@ def _name_clearance_mm(stack: BoardStack) -> float:
     """
     if stack.show_frame:
         return stack.frame_width_mm
+
     return 0.0
 
 
@@ -467,6 +487,7 @@ def name_band_mm(width_mm: float, *, above_mm: float = 0.0) -> QRectF | None:
     """Label band above the board, in local millimetres. None when the board is too narrow."""
     if width_mm < 6.0:
         return None
+
     band = min(3.0, max(1.8, width_mm * 0.08))
     side = min(_NAME_SIDE_MM, max(0.4, (width_mm - 3.0) / 2.0))
     # above_mm clears the frame. Crop marks do not add to it. The gap keeps the title off that line.
@@ -478,6 +499,7 @@ def _draw_stack_name(painter: QPainter, name: str, width: float, *, above_mm: fl
     band = name_band_mm(width, above_mm=above_mm)
     if band is None:
         return
+
     # Outlines in millimetres. PDF text-to-path under a scaled painter blows
     # the glyphs up into page-sized filled shapes. Segoe UI is the Windows
     # face; the others are scalable faces for Linux, where a bitmap fallback
@@ -497,6 +519,7 @@ def _draw_stack_name(painter: QPainter, name: str, width: float, *, above_mm: fl
     for polygon in glyph.toSubpathPolygons():
         if polygon.size() < 3:
             continue
+
         flat.moveTo(polygon[0])
         for index in range(1, polygon.size()):
             flat.lineTo(polygon[index])
@@ -504,6 +527,7 @@ def _draw_stack_name(painter: QPainter, name: str, width: float, *, above_mm: fl
     bounds = flat.boundingRect()
     if bounds.isEmpty() or bounds.height() <= 0:
         return
+
     scale = min(band.height() * 0.72 / bounds.height(), band.width() / max(bounds.width(), 1e-6))
     placed = QTransform()
     placed.translate(band.left(), band.center().y())
@@ -557,6 +581,7 @@ def paint_paper(
     for stack in document.stacks if stacks is None else stacks:
         if not stack.visible:
             continue
+
         paint_artwork(painter, stack)
         paint_stack_overlays(painter, stack)
     ids = list(highlight_ids) if highlight_ids is not None else ([highlight_id] if highlight_id else [])
