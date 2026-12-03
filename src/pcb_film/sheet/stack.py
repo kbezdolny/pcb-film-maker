@@ -27,6 +27,9 @@ def _new_id() -> str:
 # A saved rectangle omits the field so an older build still opens the file.
 FRAME_RECTANGLE = "rectangle"
 FRAME_OUTLINE = "outline"
+# The frame stroke is 0.05 mm to 5 mm. The inspector and the overlay use the same limits.
+FRAME_MIN_MM = 0.05
+FRAME_MAX_MM = 5.0
 
 
 @dataclass

@@ -7,6 +7,7 @@ import math
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen, QPixmap, QPolygonF
 
+from pcb_film.geom.bounds import stack_page_polygon
 from pcb_film.geom.rotate import (
     arrow_turn,
     corner_outward,
@@ -17,7 +18,7 @@ from pcb_film.geom.rotate import (
     rotation_delta,
 )
 from pcb_film.geom.rulers import RULER_PX
-from pcb_film.paint.render import STACK_HIGHLIGHT, stack_page_polygon
+from pcb_film.paint.render import STACK_HIGHLIGHT
 from pcb_film.sheet.stack import BoardStack
 
 # A quarter-turn. Qt measures the arc counter-clockwise from the right.

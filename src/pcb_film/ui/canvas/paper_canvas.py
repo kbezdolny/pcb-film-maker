@@ -13,15 +13,17 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from pcb_film.geom.align import GapGuide, SnapPull, Span, locked_delta, snap_move
+from pcb_film.geom.bounds import (
+    stack_contains_page_point,
+    stack_intersects_page_rect,
+    stack_page_polygon,
+    stack_page_transform,
+)
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.paint.render import (
     PAGE_BACKDROP,
     STACK_HIGHLIGHT,
     paint_document,
-    stack_contains_page_point,
-    stack_intersects_page_rect,
-    stack_page_polygon,
-    stack_page_transform,
 )
 from pcb_film.geom.rulers import RULER_PX
 from pcb_film.sheet.stack import BoardStack

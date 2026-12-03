@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QRectF
 
 from pcb_film.sheet.document import FilmDocument
-from pcb_film.paint.render import drawing_bounds, stack_page_polygon
+from pcb_film.geom.bounds import drawing_bounds, stack_page_polygon
 from pcb_film.sheet.stack import BoardStack
 
 # A corner that lands on the sheet edge is on the sheet. The slack absorbs float noise.

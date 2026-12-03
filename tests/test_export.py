@@ -9,7 +9,7 @@ from PySide6.QtCore import QPointF, Qt
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.export.export import export_pdf
 from pcb_film.sheet.page import PAPER_PRESETS
-from pcb_film.paint.render import stack_page_polygon
+from pcb_film.geom.bounds import stack_page_polygon
 
 
 def _media_box_points(pdf: bytes) -> tuple[float, float]:

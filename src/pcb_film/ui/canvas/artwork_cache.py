@@ -7,11 +7,11 @@ from collections.abc import Callable
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
 
+from pcb_film.geom.bounds import stack_page_transform
 from pcb_film.paint.render import (
     paint_stack_artwork,
     rasterize_stack_artwork,
     stack_artwork_signature,
-    stack_page_transform,
 )
 from pcb_film.sheet.stack import BoardStack
 
