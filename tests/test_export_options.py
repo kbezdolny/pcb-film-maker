@@ -11,9 +11,9 @@ from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel
 
-from pcb_film.document import FilmDocument
-from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
-from pcb_film.export_plan import (
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.export.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
+from pcb_film.export.export_plan import (
     ExportSettings,
     content_bounds,
     export_file_names,
@@ -23,11 +23,12 @@ from pcb_film.export_plan import (
     settings_after_format,
     settings_after_per_stack,
 )
-from pcb_film.page import MM_PER_INCH
-from pcb_film.render import stack_drawing_bounds
-from pcb_film.stack import BoardStack
-from pcb_film.ui.export_dialog import ExportDialog, OutsideNameList
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.sheet.page import MM_PER_INCH
+from pcb_film.geom.bounds import stack_drawing_bounds
+from pcb_film.sheet.stack import BoardStack
+from pcb_film.ui.export.action import write_export
+from pcb_film.ui.export.export_dialog import ExportDialog, OutsideNameList
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def _board(document: FilmDocument, fixture_dir: Path, name: str | None = None):
@@ -289,7 +290,7 @@ def test_a_finished_export_is_remembered_and_a_cancelled_one_is_not(
         def plan(self):
             return plan_export(window.document)
 
-    monkeypatch.setattr("pcb_film.ui.main_window.ExportDialog", lambda *args, **kwargs: _Accepted())
+    monkeypatch.setattr("pcb_film.ui.export.action.ExportDialog", lambda *args, **kwargs: _Accepted())
     dest = tmp_path / "out.svg"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(dest), "SVG (*.svg)"))
     window._export()
@@ -454,7 +455,7 @@ def test_a_split_that_fails_keeps_the_files_already_written(qapp, fixture_dir: P
     settings = ExportSettings("png", False, True, 300)
     written = tmp_path / "first.png"
     with pytest.raises(ExportError):
-        window._write_export(settings, plan, [written, tmp_path])
+        write_export(window.document, settings, plan, [written, tmp_path])
     assert written.is_file()
     assert window._export_settings == ExportSettings()
     window.close()

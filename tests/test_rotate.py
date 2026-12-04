@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QPolygonF, QTransform
 
-from pcb_film.rotate import (
+from pcb_film.geom.rotate import (
     arrow_turn,
     corner_outward,
     group_center,

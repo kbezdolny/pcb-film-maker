@@ -9,13 +9,13 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QMessageBox, QToolBar, QWidget
 
 from pcb_film.app import StartupError, project_argument
-from pcb_film.document import FilmDocument
-from pcb_film.export import export_pdf
-from pcb_film.page import PAPER_PRESETS, PaperPreset, adopt_user_preset
-from pcb_film.project_file import ProjectFileError, load_project, save_project
-from pcb_film.roles import LayerRole
-from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.export.export import export_pdf
+from pcb_film.sheet.page import PAPER_PRESETS, PaperPreset, adopt_user_preset
+from pcb_film.io.project_file import ProjectFileError, load_project, save_project
+from pcb_film.io.roles import LayerRole
+from pcb_film.sheet.stack import FRAME_OUTLINE, FRAME_RECTANGLE
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def test_project_argument_takes_one_path() -> None:
@@ -159,7 +159,7 @@ def test_failed_replace_keeps_the_previous_file(qapp, tmp_path: Path, monkeypatc
     def boom(_source: str, _dest: str) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("pcb_film.project_file.os.replace", boom)
+    monkeypatch.setattr("pcb_film.io.project_file.os.replace", boom)
     with pytest.raises(OSError, match="disk full"):
         save_project(path, doc)
     assert path.read_bytes() == original
@@ -300,7 +300,7 @@ def test_failed_open_keeps_the_current_sheet(qapp, tmp_path: Path, monkeypatch: 
     window.document.page.set_custom(100, 150)
     messages: list[tuple] = []
     monkeypatch.setattr(
-        "pcb_film.ui.main_window.QMessageBox.warning",
+        "pcb_film.ui.window.main_window.QMessageBox.warning",
         lambda *args, **_kwargs: messages.append(args),
     )
     bad = tmp_path / "bad.pcbf"
@@ -561,4 +561,4 @@ def _patch_question(monkeypatch: pytest.MonkeyPatch, choice: QMessageBox.Standar
 
     factory.Icon = QMessageBox.Icon
     factory.StandardButton = QMessageBox.StandardButton
-    monkeypatch.setattr("pcb_film.ui.main_window.QMessageBox", factory)
+    monkeypatch.setattr("pcb_film.ui.window.main_window.QMessageBox", factory)

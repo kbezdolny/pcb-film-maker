@@ -9,15 +9,15 @@ from PySide6.QtGui import QImage, QImageReader, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
-from pcb_film.align import Span, locked_delta, snap_gaps, snap_move, snap_span
-from pcb_film.document import FilmDocument
-from pcb_film.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
-from pcb_film.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
-from pcb_film.page import MM_PER_INCH
-from pcb_film.recent import RecentEntry, RecentProjects
-from pcb_film.rulers import is_major, minor_step
-from pcb_film.ui.main_window import MainWindow
-from pcb_film.ui.start_page import StartPage
+from pcb_film.geom.align import Span, locked_delta, snap_gaps, snap_move, snap_span
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.io.drops import GerberDrop, ProjectDrop, RejectedDrop, classify_paths
+from pcb_film.export.export import ExportError, export_jpeg, export_png, export_svg, raster_pixel_size
+from pcb_film.sheet.page import MM_PER_INCH
+from pcb_film.io.recent import RecentEntry, RecentProjects
+from pcb_film.geom.rulers import is_major, minor_step
+from pcb_film.ui.window.main_window import MainWindow
+from pcb_film.ui.window.start_page import StartPage
 
 
 def _settings(tmp_path: Path) -> QSettings:
@@ -523,7 +523,7 @@ def test_mixed_drop_imports_nothing(qapp, fixture_dir: Path, tmp_path: Path, mon
     window._new_sheet()
     messages: list[tuple] = []
     monkeypatch.setattr(
-        "pcb_film.ui.main_window.QMessageBox.warning",
+        "pcb_film.ui.window.drops.QMessageBox.warning",
         lambda *args, **kwargs: messages.append(args),
     )
     window._import_paths([tmp_path / "sheet.pcbf", fixture_dir / "board-F_Cu.gbr"])

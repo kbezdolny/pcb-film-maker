@@ -12,7 +12,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from pcb_film.ui.pointing_hand import install_pointing_hand
+from pcb_film.ui.window.pointing_hand import install_pointing_hand
 
 FIXTURES = Path(__file__).parent / "fixtures"
 _exit_status = 0

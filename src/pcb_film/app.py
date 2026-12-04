@@ -5,8 +5,8 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from pcb_film.ui.main_window import MainWindow
-from pcb_film.ui.pointing_hand import install_pointing_hand
+from pcb_film.ui.window.main_window import MainWindow
+from pcb_film.ui.window.pointing_hand import install_pointing_hand
 
 
 class StartupError(Exception):

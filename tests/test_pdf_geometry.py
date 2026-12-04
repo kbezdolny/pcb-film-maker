@@ -7,9 +7,9 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtPdf import QPdfDocument
 
-from pcb_film.document import FilmDocument
-from pcb_film.export import export_pdf
-from pcb_film.render import paint_stack_artwork
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.export.export import export_pdf
+from pcb_film.paint.render import paint_stack_artwork
 
 
 def _pdf_stream(path: Path) -> str:

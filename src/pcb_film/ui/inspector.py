@@ -58,10 +58,10 @@ class WrappingLabel(QLabel):
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(160, self.fontMetrics().lineSpacing())
 
-from pcb_film.document import FilmDocument
-from pcb_film.outline import outline_loops_local
-from pcb_film.page import length_from_display, length_to_display
-from pcb_film.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.paint.outline import outline_loops_local
+from pcb_film.sheet.page import length_from_display, length_to_display
+from pcb_film.sheet.stack import FRAME_MAX_MM, FRAME_MIN_MM, FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 
 
 class Inspector(QWidget):
@@ -119,7 +119,7 @@ class Inspector(QWidget):
         self.mirror_check = QCheckBox("Mirror")
         self.frame_check = QCheckBox("Frame")
         self.frame_width_spin = QDoubleSpinBox()
-        self.frame_width_spin.setRange(0.05, 5.0)
+        self.frame_width_spin.setRange(FRAME_MIN_MM, FRAME_MAX_MM)
         self.frame_width_spin.setDecimals(2)
         self.frame_width_spin.setSingleStep(0.05)
         self.frame_width_spin.setSuffix(" mm")
@@ -179,10 +179,10 @@ class Inspector(QWidget):
         inches = self._unit == "in"
         if inches:
             place = (length_to_display(-1000.0, "in"), length_to_display(4000.0, "in"), 3, 0.01, " in")
-            frame = (length_to_display(0.05, "in"), length_to_display(5.0, "in"), 4, 0.001, " in")
+            frame = (length_to_display(FRAME_MIN_MM, "in"), length_to_display(FRAME_MAX_MM, "in"), 4, 0.001, " in")
         else:
             place = (-1000.0, 4000.0, 2, 0.5, " mm")
-            frame = (0.05, 5.0, 2, 0.05, " mm")
+            frame = (FRAME_MIN_MM, FRAME_MAX_MM, 2, 0.05, " mm")
         for spin, limits in ((self.x_spin, place), (self.y_spin, place), (self.frame_width_spin, frame)):
             low, high, decimals, step, suffix = limits
             spin.setRange(low, high)

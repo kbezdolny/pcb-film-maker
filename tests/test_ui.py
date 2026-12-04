@@ -8,9 +8,9 @@ from PySide6.QtGui import QColor, QContextMenuEvent, QDragMoveEvent, QDropEvent,
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
-from pcb_film.document import FilmDocument
-from pcb_film.render import paint_document
-from pcb_film.ui.file_explorer import (
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.paint.render import paint_document
+from pcb_film.ui.files.layer_list import (
     ROLE_FOLDED,
     ROLE_LAYER,
     ROLE_SHOWN,
@@ -18,7 +18,7 @@ from pcb_film.ui.file_explorer import (
     ROLE_SUFFIX,
     shorten_file_name,
 )
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def _px_per_mm(canvas) -> float:

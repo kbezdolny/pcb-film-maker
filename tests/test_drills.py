@@ -5,9 +5,9 @@ from pathlib import Path
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QColor, QImage, QPainter
 
-from pcb_film.document import FilmDocument
-from pcb_film.gerber_load import load_layer
-from pcb_film.render import paint_stack_artwork
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.io.gerber_load import load_layer
+from pcb_film.paint.render import paint_stack_artwork
 
 _KICAD_DRILL = """\
 M48

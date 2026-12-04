@@ -20,21 +20,15 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-from pcb_film.recent import RecentEntry
-from pcb_film.ui.file_explorer import ROLE_LAYER
-from pcb_film.ui.settings_dialog import SettingsDialog
+from pcb_film.io.recent import RecentEntry
+from pcb_film.ui.files.layer_list import ROLE_LAYER
+from pcb_film.ui.settings.settings_dialog import SettingsDialog
 
-from pcb_film.page import PaperPreset
-from pcb_film.preferences import (
-    FACTORY_BACKDROP,
-    THEMES,
-    Preferences,
-    apply_theme,
-    factory_shortcuts,
-    normalize_chord,
-    slot_error,
-)
-from pcb_film.ui.main_window import MainWindow
+from pcb_film.sheet.page import PaperPreset
+from pcb_film.settings.chords import factory_shortcuts, normalize_chord, slot_error
+from pcb_film.settings.preferences import Preferences
+from pcb_film.settings.theme import FACTORY_BACKDROP, THEMES, apply_theme
+from pcb_film.ui.window.main_window import MainWindow
 
 
 def test_each_theme_uses_its_background_and_readable_text(qapp) -> None:
@@ -369,14 +363,14 @@ def test_removing_a_paper_preset_asks_first(qapp, monkeypatch: pytest.MonkeyPatc
     assert button.toolTip() == "Remove"
 
     monkeypatch.setattr(
-        "pcb_film.ui.settings_dialog.QMessageBox.question",
+        "pcb_film.ui.settings.paper_presets.QMessageBox.question",
         lambda *_args, **_kwargs: QMessageBox.StandardButton.No,
     )
     button.click()
     assert [preset.id for preset in dialog._presets] == [preset_id]
 
     monkeypatch.setattr(
-        "pcb_film.ui.settings_dialog.QMessageBox.question",
+        "pcb_film.ui.settings.paper_presets.QMessageBox.question",
         lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
     )
     button.click()

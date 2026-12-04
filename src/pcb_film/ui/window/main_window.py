@@ -1,0 +1,883 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QDropEvent,
+    QKeyEvent,
+    QKeySequence,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QSplitter,
+    QStackedWidget,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from pcb_film.sheet.array import eligible_stack
+from pcb_film.sheet.document import FilmDocument
+from pcb_film.export.export import FIT_TO_PAGE_REMINDER, print_document
+from pcb_film.export.export_plan import ExportSettings
+from pcb_film.ui.array_dialog import ArrayDialog
+from pcb_film.io.gerber_load import GerberLoadError
+from pcb_film.sheet.page import PaperPreset, adopt_user_preset
+from pcb_film.settings.chords import COMMANDS, portable_chord, with_shift
+from pcb_film.settings.preferences import Preferences, load_preferences
+from pcb_film.settings.theme import apply_theme
+from pcb_film.io.project_file import ProjectFileError, load_project, save_project
+from pcb_film.io.recent import RecentProjects
+from pcb_film.ui.files.file_explorer import FileExplorer
+from pcb_film.ui.inspector import Inspector
+from pcb_film.ui.canvas.paper_canvas import PaperCanvas
+from pcb_film.ui.export.action import run_export
+from pcb_film.ui.window.drops import drop_reaches_window, import_paths, take_drop
+from pcb_film.ui.window.paper_bar import PaperBar
+from pcb_film.ui.window.pointing_hand import install_pointing_hand
+from pcb_film.ui.window.recent_menu import RecentMenu, recent_store
+from pcb_film.ui.settings.settings_dialog import SettingsDialog
+from pcb_film.ui.window.sheet_tabs import OpenSheet, SheetTabs, resolved_path
+from pcb_film.ui.window.start_page import StartPage
+
+PROJECT_FILTER = "PCB Film (*.pcbf)"
+GERBER_FILTER = (
+    "CAM files (*.gbr *.gbl *.gtl *.gbs *.gts *.gbo *.gto *.gbp *.gtp "
+    "*.gm1 *.gko *.drl *.xln *.exc *.ger);;All files (*.*)"
+)
+# The inspector opens at this width. The user can still drag the edge.
+_INSPECTOR_WIDTH = 300
+_ARROW_KEYS = frozenset(
+    {
+        Qt.Key.Key_Left,
+        Qt.Key.Key_Right,
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+    }
+)
+
+
+def _is_arrow_key(event: QKeyEvent) -> bool:
+    return event.key() in _ARROW_KEYS
+
+
+def _inside_window(watched: QObject, window: QWidget) -> bool:
+    widget = watched if isinstance(watched, QWidget) else None
+    while widget is not None:
+        if widget is window:
+            return True
+
+        widget = widget.parentWidget()
+    return False
+
+
+def _inside_spin_box(watched: QObject) -> bool:
+    widget = watched if isinstance(watched, QWidget) else None
+    while widget is not None:
+        if isinstance(widget, QAbstractSpinBox):
+            return True
+
+        widget = widget.parentWidget()
+    return False
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, recent: RecentProjects | None = None, preferences: Preferences | None = None) -> None:
+        super().__init__()
+        install_pointing_hand()
+        self._preferences = preferences if preferences is not None else load_preferences()
+        self._unit = self._preferences.unit
+        self._persist_unit = True
+        self._sheet_tabs = SheetTabs()
+        self.tabs = self._sheet_tabs.bar
+        self._recent = recent if recent is not None else recent_store()
+        self._export_settings = ExportSettings()
+        self._stack_shortcuts: tuple[QShortcut, ...] = ()
+        self._watched: FilmDocument | None = None
+        self.resize(1400, 860)
+        app = QApplication.instance()
+        if app is not None:
+            apply_theme(app, self._preferences.theme)
+
+        idle = FilmDocument()
+        self.explorer = FileExplorer(idle)
+        self.explorer.set_shortcut_lookup(lambda command: self._preferences.sequences(command))
+        self.canvas = PaperCanvas(idle)
+        self.canvas.set_backdrop(QColor(self._preferences.backdrop))
+        self.canvas.set_display_unit(self._unit)
+        self.inspector = Inspector(idle)
+        self.inspector.set_display_unit(self._unit)
+
+        self._home = StartPage()
+        self._recent_menu = RecentMenu(
+            self._recent,
+            lambda path: self.open_project(path),
+            self._home.set_entries,
+            self,
+        )
+        self._home.new_requested.connect(self._new_sheet)
+        self._home.open_requested.connect(self._open_project)
+        self._home.project_chosen.connect(self._recent_menu.open_text)
+        self._home.project_removed.connect(self._recent_menu.forget)
+        self._pages = QStackedWidget()
+        self._pages.addWidget(self._home)
+
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.tabs.tabCloseRequested.connect(self._close_tab)
+        self.tabs.tabMoved.connect(self._on_tab_moved)
+        sheets = QToolBar("Sheets")
+        sheets.setObjectName("Sheets")
+        sheets.setMovable(False)
+        sheets.setFloatable(False)
+        sheets.addWidget(self.tabs)
+        self._sheet_bar = sheets
+
+        self._build_menus()
+        self._build_toolbar()
+        self._compose_workspace()
+        self.setCentralWidget(self._pages)
+        self._apply_command_shortcuts()
+        # ShortcutOverride is offered to the focused widget, which inside a spin
+        # box is its text field. That field does not claim Up or Down, so without
+        # this the nudge shortcut would run instead of changing the number.
+        # The same filter accepts file drops anywhere in this window.
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+        self.explorer.add_files_requested.connect(self._add_files)
+        self.explorer.new_stack_requested.connect(self._new_stack)
+        self.explorer.array_requested.connect(self._open_array)
+        self.canvas.stack_menu_requested.connect(self.explorer.show_stack_menu)
+        self._show_home()
+
+    @property
+    def _sheets(self) -> list[OpenSheet]:
+        return self._sheet_tabs.sheets
+
+    @property
+    def _active(self) -> OpenSheet | None:
+        return self._sheet_tabs.active
+
+    @_active.setter
+    def _active(self, sheet: OpenSheet | None) -> None:
+        self._sheet_tabs.active = sheet
+
+    @property
+    def _token(self) -> int:
+        return self._sheet_tabs.token
+
+    @_token.setter
+    def _token(self, value: int) -> None:
+        self._sheet_tabs.token = value
+
+    @property
+    def _guard(self) -> bool:
+        return self._sheet_tabs.guard
+
+    @_guard.setter
+    def _guard(self, value: bool) -> None:
+        self._sheet_tabs.guard = value
+
+    def _apply_command_shortcuts(self) -> None:
+        # Window shortcuts lose to a text field, so a name box still edits its own text.
+        for command_id, action in self._command_actions.items():
+            action.setShortcuts(self._preferences.sequences(command_id))
+        for shortcut in self._stack_shortcuts:
+            shortcut.setEnabled(False)
+            shortcut.deleteLater()
+        handlers = {
+            "undo": self._undo,
+            "redo": self._redo,
+            "select-all": lambda: self.document.select_all_stacks(),
+            "copy": lambda: self.document.copy_selected_stack(),
+            "paste": lambda: self.document.paste_stack(),
+            "delete": lambda: self.document.remove_selected_stack(),
+            "clear-selection": lambda: self.document.select(None, None),
+        }
+        built: list[QShortcut] = []
+        for command_id, handler in handlers.items():
+            sequences = self._preferences.sequences(command_id)
+            if not sequences:
+                continue
+
+            # One object owns both chords. A second shortcut on the same chord never fires.
+            shortcut = QShortcut(self)
+            shortcut.setKeys(sequences)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(handler)
+            built.append(shortcut)
+        coarse = self._preferences.nudge_coarse_mm
+        fine = self._preferences.nudge_fine_mm
+        for command in COMMANDS:
+            if command.nudge is None:
+                continue
+
+            step_x, step_y = command.nudge
+            for text in self._preferences.shortcuts.get(command.id, ("", "")):
+                shifted = with_shift(text)
+                if not shifted:
+                    continue
+
+                built.append(self._nudge_shortcut(text, step_x * coarse, step_y * coarse))
+                built.append(self._nudge_shortcut(shifted, step_x * fine, step_y * fine))
+        self._stack_shortcuts = tuple(built)
+
+    def _nudge_shortcut(self, sequence: str, dx_mm: float, dy_mm: float) -> QShortcut:
+        shortcut = QShortcut(QKeySequence(sequence, QKeySequence.SequenceFormat.PortableText), self)
+        shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        shortcut.setAutoRepeat(True)
+        shortcut.activated.connect(lambda dx_mm=dx_mm, dy_mm=dy_mm: self.document.nudge_selected_stacks(dx_mm, dy_mm))
+        return shortcut
+
+    def _cycle_from_key(self, watched: QObject, event: QEvent) -> bool:
+        # Tab is a focus key, so a window shortcut for the sheet chords never sees it.
+        if event.type() != QEvent.Type.KeyPress or not isinstance(event, QKeyEvent):
+            return False
+        if QApplication.activeModalWidget() is not None:
+            return False
+        if not _inside_window(watched, self):
+            return False
+
+        chord = portable_chord(event)
+        if chord in self._preferences.chords("next-sheet"):
+            self._cycle_sheet(1)
+            return True
+
+        if chord in self._preferences.chords("previous-sheet"):
+            self._cycle_sheet(-1)
+            return True
+
+        return False
+
+    def _cycle_sheet(self, delta: int) -> None:
+        count = self.tabs.count()
+        if count < 2:
+            return
+
+        current = self.tabs.currentIndex()
+        if current < 0:
+            return
+
+        self.tabs.setCurrentIndex((current + delta) % count)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        # Sheet chords that use Tab never reach a window shortcut. Catch them here,
+        # including while a name or number box is focused.
+        if self._cycle_from_key(watched, event):
+            return True
+
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and isinstance(event, QKeyEvent)
+            and _is_arrow_key(event)
+            and _inside_spin_box(watched)
+        ):
+            event.accept()
+            return True
+
+        if (
+            event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
+            and isinstance(event, QDropEvent)
+            and event.mimeData().hasUrls()
+            and drop_reaches_window(watched, self)
+        ):
+            if event.type() == QEvent.Type.Drop:
+                take_drop(self, event, watched)
+            event.acceptProposedAction()
+            return True
+
+        return super().eventFilter(watched, event)
+
+    def _undo(self) -> None:
+        if self.document.undo():
+            self._sync_paper_controls()
+
+    def _redo(self) -> None:
+        if self.document.redo():
+            self._sync_paper_controls()
+
+    def _build_menus(self) -> None:
+        file_menu = self.menuBar().addMenu("File")
+        new_action = QAction("New", self)
+        new_action.triggered.connect(self._new_sheet)
+        open_action = QAction("Open", self)
+        open_action.triggered.connect(self._open_project)
+        save_action = QAction("Save", self)
+        save_action.triggered.connect(self._save)
+        save_as_action = QAction("Save As", self)
+        save_as_action.triggered.connect(self._save_as)
+        file_menu.addAction(new_action)
+        file_menu.addAction(open_action)
+        file_menu.addMenu(self._recent_menu)
+        file_menu.addSeparator()
+        file_menu.addAction(save_action)
+        file_menu.addAction(save_as_action)
+        file_menu.addSeparator()
+        export_action = QAction("Export", self)
+        export_action.triggered.connect(self._export)
+        print_action = QAction("Print", self)
+        print_action.triggered.connect(self._print)
+        file_menu.addAction(export_action)
+        file_menu.addAction(print_action)
+        file_menu.addSeparator()
+        close_action = QAction("Close", self)
+        close_action.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
+        file_menu.addAction(close_action)
+        tools_menu = self.menuBar().addMenu("Tools")
+        array_action = QAction("Array", self)
+        array_action.setEnabled(False)
+        array_action.triggered.connect(self._open_array)
+        tools_menu.addAction(array_action)
+        self._array_action = array_action
+        self._save_action = save_action
+        self._save_as_action = save_as_action
+        self._close_action = close_action
+        self._export_actions = (export_action, print_action)
+        self._command_actions = {
+            "new": new_action,
+            "open": open_action,
+            "save": save_action,
+            "save-as": save_as_action,
+            "export": export_action,
+            "print": print_action,
+            "array": array_action,
+            "close": close_action,
+        }
+        settings_action = QAction("Settings", self)
+        settings_action.triggered.connect(self._open_settings)
+        self.menuBar().addAction(settings_action)
+
+    def _compose_workspace(self) -> None:
+        """Open sheets, then the file list and paper. The inspector spans all of that."""
+        panes = QSplitter(Qt.Orientation.Horizontal)
+        panes.addWidget(self.explorer)
+        panes.addWidget(self.canvas)
+        panes.setStretchFactor(0, 0)
+        panes.setStretchFactor(1, 1)
+        panes.setSizes([280, 820])
+
+        left = QWidget()
+        column = QVBoxLayout(left)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self._sheet_bar)
+        column.addWidget(self._paper_bar)
+        column.addWidget(panes, 1)
+
+        workspace = QSplitter(Qt.Orientation.Horizontal)
+        workspace.addWidget(left)
+        workspace.addWidget(self.inspector)
+        workspace.setStretchFactor(0, 1)
+        workspace.setStretchFactor(1, 0)
+        workspace.setSizes([1100, _INSPECTOR_WIDTH])
+        self.inspector.setMinimumWidth(240)
+        self._workspace = workspace
+        self._pages.addWidget(workspace)
+
+    def _build_toolbar(self) -> None:
+        # Paper stays under the open sheets, and stops at the right sidebar.
+        bar = PaperBar(self._unit, lambda: self.document, lambda: self._preferences)
+        bar.unit_changed.connect(self._on_unit_changed)
+        self._paper_bar = bar
+        self.preset_combo = bar.preset_combo
+        self.unit_combo = bar.unit_combo
+        self.width_spin = bar.width_spin
+        self.height_spin = bar.height_spin
+        self.landscape_check = bar.landscape_check
+
+    def _sync_paper_controls(self) -> None:
+        self._paper_bar.sync()
+
+    def _on_unit_changed(self, unit: str) -> None:
+        self._show_unit(unit)
+        if self._persist_unit:
+            self._preferences.unit = unit
+            self._preferences.save()
+
+    def _show_unit(self, unit: str) -> None:
+        self._unit = unit
+        self._paper_bar.set_unit(unit)
+        self.canvas.set_display_unit(unit)
+        self.inspector.set_display_unit(unit)
+        if self._active is not None:
+            self._paper_bar.sync()
+
+    def _preview_settings(self, theme: str, backdrop: str, unit: str) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            apply_theme(app, theme)
+        self.canvas.set_backdrop(QColor(backdrop))
+        self.unit_combo.blockSignals(True)
+        self.unit_combo.setCurrentText(unit)
+        self.unit_combo.blockSignals(False)
+        self._show_unit(unit)
+
+    def _open_settings(self) -> None:
+        before = self._preferences.snapshot()
+        # The toolbar box saves on its own. While this dialog is up, Cancel must be able to put it back.
+        self._persist_unit = False
+        dialog = SettingsDialog(before, self._preview_settings, self)
+
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._persist_unit = True
+        if not accepted:
+            self._preview_settings(before.theme, before.backdrop, before.unit)
+            return
+
+        self._preferences = dialog.draft.snapshot()
+        self._preferences.save()
+        self._apply_paper_preset_edits(before.paper_presets, self._preferences.paper_presets)
+        self._preview_settings(self._preferences.theme, self._preferences.backdrop, self._preferences.unit)
+        self._apply_command_shortcuts()
+        self._sync_sheet_actions(self._active is not None)
+        if self._active is not None:
+            self._sync_paper_controls()
+
+    def _on_preset_changed(self, name: str) -> None:
+        self.document.remember()
+        if name == "Custom":
+            self.document.page.set_custom(self._paper_mm(self.width_spin), self._paper_mm(self.height_spin))
+        else:
+            self.document.page.landscape = self.landscape_check.isChecked()
+            self.document.page.apply_preset(name, self._preferences.paper_presets)
+        self._sync_paper_controls()
+        self.document.notify_changed()
+
+    def _on_custom_size(self) -> None:
+        if self.document.page.preset != "Custom":
+            return
+
+        self.document.remember(coalesce_placement=True)
+        self.document.page.set_custom(self._paper_mm(self.width_spin), self._paper_mm(self.height_spin))
+        self.document.notify_changed()
+
+    def _on_landscape(self, checked: bool) -> None:
+        self.document.remember()
+        self.document.page.landscape = checked
+        if self.document.page.preset != "Custom":
+            self.document.page.apply_preset(self.document.page.preset, self._preferences.paper_presets)
+        self._sync_paper_controls()
+        self.document.notify_changed()
+
+    def _apply_paper_preset_edits(self, before: tuple[PaperPreset, ...], after: tuple[PaperPreset, ...]) -> None:
+        """Rename, resize, or drop presets on every open sheet. Size changes undo to Custom."""
+        previous = {preset.id: preset for preset in before}
+        current = {preset.id: preset for preset in after}
+        for sheet in self._sheets:
+            page = sheet.document.page
+            match = next((preset for preset in before if preset.name == page.preset), None)
+            if match is None:
+                continue
+
+            updated = current.get(match.id)
+            if updated is None:
+                page.preset = "Custom"
+                page.landscape = False
+                sheet.document.notify_changed()
+                continue
+
+            resized = (updated.width_mm, updated.height_mm) != (match.width_mm, match.height_mm)
+            if resized:
+                landscape = page.landscape
+                undo = sheet.document.snapshot_as_custom_page()
+                page.landscape = landscape
+                page.apply_preset(updated.name, after)
+                sheet.document.remember_snapshot(undo)
+                sheet.document.notify_changed()
+                continue
+
+            if updated.name != match.name:
+                page.preset = updated.name
+                sheet.document.notify_changed()
+
+    def _add_files(self) -> None:
+        paths, _filter = QFileDialog.getOpenFileNames(self, "Import Gerber / drill files", "", GERBER_FILTER)
+        if not paths:
+            return
+
+        try:
+            self.document.add_files([Path(path) for path in paths], new_stack=False)
+        except GerberLoadError as exc:
+            QMessageBox.warning(self, "Could not import", str(exc))
+
+    def _new_stack(self) -> None:
+        self.document.create_stack()
+        self._add_files()
+
+    @property
+    def document(self) -> FilmDocument:
+        if self._active is None:
+            raise RuntimeError("No sheet is open.")
+        return self._active.document
+
+    @property
+    def _project_path(self) -> Path | None:
+        if self._active is None:
+            return None
+
+        return self._active.path
+
+    @_project_path.setter
+    def _project_path(self, value: Path | None) -> None:
+        self._active.path = self._resolved(value)
+
+    def _refresh_title(self) -> None:
+        if self._active is None:
+            self.setWindowTitle("PCB Film")
+            return
+
+        self.setWindowTitle(f"{self._label(self._active)} — PCB Film")
+
+    def _new_sheet(self) -> None:
+        self._add_sheet(FilmDocument(), None)
+        self.canvas.fit_sheet()
+        self._store_view()
+
+    def _open_project(self) -> None:
+        path, _selected = QFileDialog.getOpenFileName(self, "Open", "", PROJECT_FILTER)
+        if not path:
+            return
+
+        self.open_project(Path(path))
+
+    def open_project(self, path: Path) -> bool:
+        """Open a project in a tab. A file that cannot be read leaves the current sheet in place."""
+        resolved = self._resolved(path)
+        if resolved is not None:
+            for index in range(self.tabs.count()):
+                sheet = self._sheet_at(index)
+                if sheet.path == resolved:
+                    self.tabs.setCurrentIndex(index)
+                    self._recent.remember(resolved)
+                    return True
+
+        try:
+            loaded = load_project(path)
+            adopt_user_preset(loaded.page, self._preferences.paper_presets)
+        except (ProjectFileError, OSError) as exc:
+            QMessageBox.warning(self, "Could not open", str(exc))
+            return False
+
+        if resolved is not None:
+            self._recent.remember(resolved)
+        if self._active is not None and self._active.path is None and not self.document.is_dirty():
+            self.document.replace_sheet(loaded.page, loaded.stacks, loaded.stack_serial)
+            self._active.path = resolved
+            self._sync_paper_controls()
+            self.canvas.fit_sheet()
+            self._store_view()
+            self._refresh_tabs()
+            self._refresh_title()
+            return True
+
+        document = FilmDocument()
+        document.replace_sheet(loaded.page, loaded.stacks, loaded.stack_serial)
+        self._add_sheet(document, resolved)
+        self.canvas.fit_sheet()
+        self._store_view()
+        return True
+
+    def _save(self) -> bool:
+        if self._project_path is None:
+            return self._save_as()
+
+        if not self.document.is_dirty():
+            return True
+
+        return self._write_project(self._project_path)
+
+    def _save_as(self) -> bool:
+        suggested = "Untitled.pcbf" if self._project_path is None else str(self._project_path)
+        path = self._pick_save_path("Save As" if self._project_path is not None else "Save", suggested)
+        if path is None:
+            return False
+
+        return self._write_project(path)
+
+    def _pick_save_path(self, title: str, suggested: str) -> Path | None:
+        dialog = QFileDialog(self, title)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter(PROJECT_FILTER)
+        dialog.setDefaultSuffix("pcbf")
+        dialog.selectFile(suggested)
+        if not dialog.exec():
+            return None
+
+        chosen = dialog.selectedFiles()
+        if not chosen:
+            return None
+
+        path = Path(chosen[0])
+        if path.suffix.lower() != ".pcbf":
+            path = Path(f"{path}.pcbf")
+        return path
+
+    def _write_project(self, path: Path) -> bool:
+        try:
+            save_project(path, self.document)
+        except (OSError, ProjectFileError) as exc:
+            QMessageBox.warning(self, "Could not save", str(exc))
+            return False
+
+        self._project_path = path
+        self.document.mark_clean()
+        self._recent.remember(path)
+        self._refresh_tabs()
+        self._refresh_title()
+        return True
+
+    def _confirm_discard(self) -> bool:
+        """True when the window may replace the sheet. Cancel and a failed save stay put."""
+        if not self.document.is_dirty():
+            return True
+
+        name = "Untitled" if self._project_path is None else self._project_path.name
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("PCB Film")
+        box.setText(f"Save changes to {name}?")
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Save)
+        discard = box.button(QMessageBox.StandardButton.Discard)
+        if discard is not None:
+            discard.setText("Don't Save")
+        choice = box.exec()
+        if choice == QMessageBox.StandardButton.Discard:
+            return True
+
+        if choice == QMessageBox.StandardButton.Save:
+            return self._save()
+
+        return False
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        # The test suite closes dirty windows on the offscreen platform, where a
+        # dialog would wait forever. An interactive session still asks.
+        app = QApplication.instance()
+        if app is not None and app.platformName() == "offscreen":
+            event.accept()
+            return
+
+        for index in range(self.tabs.count()):
+            if not self._sheet_at(index).document.is_dirty():
+                continue
+
+            self.tabs.setCurrentIndex(index)
+            if not self._confirm_discard():
+                event.ignore()
+                return
+        super().closeEvent(event)
+
+    def _new_open_sheet(self, document: FilmDocument, path: Path | None) -> OpenSheet:
+        self._token += 1
+        sheet = OpenSheet(token=self._token, document=document, path=self._resolved(path))
+        document.dirty_changed.connect(self._on_sheet_dirty)
+        self._sheets.append(sheet)
+        return sheet
+
+    def _add_sheet(self, document: FilmDocument, path: Path | None) -> OpenSheet:
+        sheet = self._new_open_sheet(document, path)
+        self._guard = True
+
+        try:
+            index = self.tabs.addTab("")
+            self.tabs.setTabData(index, sheet.token)
+            self.tabs.setCurrentIndex(index)
+        finally:
+            self._guard = False
+        if any(item is self._active for item in self._sheets if item is not sheet):
+            self._store_view()
+        self._active = sheet
+        self._show_active()
+        self._refresh_tabs()
+        return sheet
+
+    def _close_tab(self, index: int) -> None:
+        if index < 0 or index >= self.tabs.count():
+            return
+
+        if self.tabs.currentIndex() != index:
+            self.tabs.setCurrentIndex(index)
+        if not self._confirm_discard():
+            return
+
+        sheet = self._sheet_at(index)
+        sheet.document.dirty_changed.disconnect(self._on_sheet_dirty)
+        self._guard = True
+
+        try:
+            self.tabs.removeTab(index)
+        finally:
+            self._guard = False
+        self._sheets.remove(sheet)
+        if self.tabs.count() == 0:
+            self._active = None
+            self._show_home()
+            return
+
+        if sheet is self._active:
+            self._active = self._sheet_at(self.tabs.currentIndex())
+            self._show_active()
+        self._refresh_tabs()
+
+    def _on_tab_changed(self, index: int) -> None:
+        if self._guard or index < 0:
+            return
+
+        sheet = self._sheet_at(index)
+        if sheet is self._active:
+            return
+
+        self._store_view()
+        self._active = sheet
+        self._show_active()
+
+    def _on_tab_moved(self, from_index: int, to_index: int) -> None:
+        del from_index, to_index
+        self._refresh_tabs()
+
+    def _on_sheet_dirty(self, _dirty: bool) -> None:
+        self._refresh_tabs()
+        self._refresh_title()
+
+    def _show_active(self) -> None:
+        sheet = self._active
+        if sheet is None:
+            self._show_home()
+            return
+
+        self._pages.setCurrentWidget(self._workspace)
+        self._sync_sheet_actions(True)
+        self._watch_sheet(sheet.document)
+        self.explorer.set_document(sheet.document, sheet.collapsed)
+        self.canvas.set_document(sheet.document)
+        self.canvas.set_display_unit(self._unit)
+        self.canvas.apply_view(sheet.fitted, sheet.zoom, sheet.pan_x, sheet.pan_y)
+        self.inspector.set_document(sheet.document)
+        self.inspector.set_display_unit(self._unit)
+        self._sync_paper_controls()
+        self._refresh_title()
+
+    def _show_home(self) -> None:
+        self._home.set_entries(self._recent.entries())
+        self._pages.setCurrentWidget(self._home)
+        self._sync_sheet_actions(False)
+        self._watch_sheet(None)
+        self.setWindowTitle("PCB Film")
+
+    def _sync_sheet_actions(self, enabled: bool) -> None:
+        self._save_action.setEnabled(enabled)
+        self._save_as_action.setEnabled(enabled)
+        self._close_action.setEnabled(enabled)
+        for action in self._export_actions:
+            action.setEnabled(enabled)
+        for shortcut in self._stack_shortcuts:
+            shortcut.setEnabled(enabled)
+        if not enabled:
+            self._array_action.setEnabled(False)
+
+    def _watch_sheet(self, document: FilmDocument | None) -> None:
+        current = self._watched
+        if current is not document:
+            if current is not None:
+                current.selection_changed.disconnect(self._sync_array_action)
+                current.structure_changed.disconnect(self._sync_array_action)
+            self._watched = document
+            if document is not None:
+                document.selection_changed.connect(self._sync_array_action)
+                document.structure_changed.connect(self._sync_array_action)
+        self._sync_array_action()
+
+    def _sync_array_action(self) -> None:
+        document = self._watched
+        if self._active is None or document is None:
+            self._array_action.setEnabled(False)
+            return
+
+        self._array_action.setEnabled(any(eligible_stack(stack) for stack in document.selected_stacks()))
+
+    def _open_array(self) -> None:
+        # The stack menu is still closing. Opening the dialog on the next turn
+        # lets that menu release the pointer first.
+        QTimer.singleShot(0, self._show_array)
+
+    def _show_array(self) -> None:
+        if self._active is None:
+            return
+
+        if not any(eligible_stack(stack) for stack in self.document.selected_stacks()):
+            return
+
+        ArrayDialog(self.document, self._unit, self).exec()
+
+    def _store_view(self) -> None:
+        sheet = self._active
+        if sheet is None:
+            return
+
+        sheet.fitted, sheet.zoom, sheet.pan_x, sheet.pan_y = self.canvas.capture_view()
+        sheet.collapsed = self.explorer.collapsed_ids()
+
+    def _refresh_tabs(self) -> None:
+        self._sheet_tabs.refresh()
+
+    def _label(self, sheet: OpenSheet) -> str:
+        return self._sheet_tabs.label(sheet)
+
+    def _sheets_in_tab_order(self) -> list[OpenSheet]:
+        return self._sheet_tabs.in_tab_order()
+
+    def _sheet_at(self, index: int) -> OpenSheet:
+        return self._sheet_tabs.sheet_at(index)
+
+    @staticmethod
+    def _resolved(path: Path | None) -> Path | None:
+        return resolved_path(path)
+
+    def _project_token(self) -> str:
+        return self._sheet_tabs.project_token()
+
+    def _export(self) -> None:
+        if self._active is None:
+            return
+
+        settings = run_export(self, self.document, self._project_token(), self._export_settings)
+        if settings is not None:
+            self._export_settings = settings
+
+    def _print(self) -> None:
+        if self._active is None:
+            return
+
+        if print_document(self.document, self):
+            QMessageBox.information(self, "Print", FIT_TO_PAGE_REMINDER)
+
+    def _fill_recent_menu(self) -> None:
+        self._recent_menu.fill()
+
+    def _import_paths(
+        self,
+        paths: list[Path],
+        *,
+        stack_id: str | None = None,
+        place: QPointF | None = None,
+    ) -> None:
+        import_paths(self, paths, stack_id=stack_id, place=place)
