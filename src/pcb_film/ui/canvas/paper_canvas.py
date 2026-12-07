@@ -27,7 +27,7 @@ from pcb_film.paint.render import (
 )
 from pcb_film.geom.rulers import RULER_PX
 from pcb_film.sheet.stack import BoardStack
-from pcb_film.ui.canvas.artwork_cache import ArtworkCache
+from pcb_film.ui.canvas.artwork_cache import REFINE_MS, ArtworkCache
 from pcb_film.ui.canvas.ruler_bars import paint_rulers, ruler_fill
 from pcb_film.ui.canvas.rotate_gesture import (
     arm_rotate,
@@ -97,6 +97,8 @@ class PaperCanvas(QWidget):
         self._gap_guides: list[GapGuide] = []
         self._rebuild = False
         self._refine_now = False
+        self._gesture = False
+        self._array_hold = False
         self._refine = QTimer(self)
         self._refine.setSingleShot(True)
         self._refine.timeout.connect(self._refine_timeout)
@@ -105,6 +107,7 @@ class PaperCanvas(QWidget):
             self._visible_local_rect,
             self._refine.start,
             lambda: self._rebuild,
+            lambda: self._gesture or self._array_hold,
         )
         self._rasters = self._cache.rasters
         self.setMouseTracking(True)
@@ -116,6 +119,19 @@ class PaperCanvas(QWidget):
         self.document.selection_changed.connect(self._on_document_changed)
 
     def _refine_timeout(self) -> None:
+        self._array_hold = False
+        self._refine_now = True
+        self.update()
+
+    def hold_array_preview(self) -> None:
+        """The array dialog is shifting the grid. Keep the picture until the numbers pause."""
+        self._array_hold = True
+        self._refine.start(REFINE_MS)
+
+    def release_array_preview(self) -> None:
+        """The dialog closed. Sharpen now, and drop a pause that has not fired."""
+        self._array_hold = False
+        self._refine.stop()
         self._refine_now = True
         self.update()
 
@@ -197,7 +213,9 @@ class PaperCanvas(QWidget):
             self.document.selection_changed.connect(self._on_document_changed)
 
         self._refine.stop()
-        self._rasters.clear()
+        self._cache.clear()
+        self._gesture = False
+        self._array_hold = False
         self._drag_armed = False
         self._drag_noted = False
         self._press_stack = None
@@ -384,6 +402,7 @@ class PaperCanvas(QWidget):
         if not self._drag_noted:
             self.document.remember(coalesce_placement=True)
             self._drag_noted = True
+            self._gesture = True
             self._collapse_on_release = False
 
         scale = self._life_pixels_per_mm() * self._zoom
@@ -418,8 +437,12 @@ class PaperCanvas(QWidget):
             return
 
         if self._rotate_armed:
+            turned = self._rotate_noted
             self._rotate_armed = False
             self._rotate_noted = False
+            self._gesture = False
+            if turned:
+                self._refine_now = True
             self._hover_cursor(event.position().toPoint())
             self.update()
             return
@@ -438,13 +461,17 @@ class PaperCanvas(QWidget):
             self.document.select(hit.id, layer_id)
             self.stack_picked.emit(hit.id)
 
+        moved = self._drag_noted
         self._drag_armed = False
         self._press_stack = None
         self._collapse_on_release = False
         self._drag_starts = {}
+        self._gesture = False
         self._guide_x = None
         self._guide_y = None
         self._gap_guides = []
+        if moved:
+            self._refine_now = True
         self._hover_cursor(event.position().toPoint())
         self.update()
 

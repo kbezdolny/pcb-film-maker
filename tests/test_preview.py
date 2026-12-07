@@ -5,8 +5,10 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QImage, QPainter
 
+import pcb_film.ui.canvas.artwork_cache as artwork_cache
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.paint.render import layer_shapes, paint_selection, rasterize_stack_artwork
+from pcb_film.ui.canvas.artwork_cache import ArtworkCache
 from pcb_film.ui.window.main_window import MainWindow
 
 
@@ -109,8 +111,11 @@ def test_raster_keeps_pour_clearance(qapp, fixture_dir: Path) -> None:
     width, height = stack.size_mm()
     image = rasterize_stack_artwork(stack, QRectF(0.0, 0.0, width, height), ppm)
     bounds = stack.crop_bounds_mm()
-    assert _local_color(image, bounds, 10.0, 10.0, ppm).red() > 200
-    assert _local_color(image, bounds, 2.0, 2.0, ppm).red() < 40
+    hole = _local_color(image, bounds, 10.0, 10.0, ppm)
+    assert hole.alpha() == 0
+    ink = _local_color(image, bounds, 2.0, 2.0, ppm)
+    assert ink.red() < 40
+    assert ink.alpha() > 200
 
 
 def test_raster_drill_punches_copper(qapp, fixture_dir: Path) -> None:
@@ -121,8 +126,78 @@ def test_raster_drill_punches_copper(qapp, fixture_dir: Path) -> None:
     width, height = stack.size_mm()
     image = rasterize_stack_artwork(stack, QRectF(0.0, 0.0, width, height), ppm)
     bounds = stack.crop_bounds_mm()
-    assert _local_color(image, bounds, 10.0, 10.0, ppm).red() > 200
-    assert _local_color(image, bounds, 9.2, 10.0, ppm).red() < 40
+    hole = _local_color(image, bounds, 10.0, 10.0, ppm)
+    assert hole.alpha() == 0
+    copper = _local_color(image, bounds, 9.2, 10.0, ppm)
+    assert copper.red() < 40
+    assert copper.alpha() > 200
+
+
+def test_inverted_copper_is_a_hole(qapp, fixture_dir: Path) -> None:
+    del qapp
+    doc = FilmDocument()
+    stack = doc.add_files([fixture_dir / "pour-F_Cu.gbr"])
+    stack.layers[0].invert = True
+    ppm = 8.0
+    width, height = stack.size_mm()
+    image = rasterize_stack_artwork(stack, QRectF(0.0, 0.0, width, height), ppm)
+    bounds = stack.crop_bounds_mm()
+    # The pour was ink. Inverted, that region is bare film.
+    assert _local_color(image, bounds, 2.0, 2.0, ppm).alpha() == 0
+    # The opening was bare. Inverted, it is ink.
+    ink = _local_color(image, bounds, 10.0, 10.0, ppm)
+    assert ink.alpha() > 200
+    assert ink.red() < 40
+
+
+def test_copies_share_one_picture_and_a_drag_keeps_it(qapp, fixture_dir: Path, monkeypatch) -> None:
+    del qapp
+    doc = FilmDocument()
+    stack = doc.add_files([fixture_dir / "pour-F_Cu.gbr"])
+    clone = stack.clone()
+    doc.stacks.append(clone)
+    calls = {"n": 0}
+    real = artwork_cache.rasterize_stack_artwork
+
+    def wrapped(*args, **kwargs):  # noqa: ANN002, ANN003
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(artwork_cache, "rasterize_stack_artwork", wrapped)
+    held = {"on": True}
+    rebuild = {"on": False}
+    visible = QRectF(0.0, 0.0, 4.0, 4.0)
+    cache = ArtworkCache(
+        lambda: 400.0,
+        lambda _stack: visible,
+        lambda _ms: None,
+        lambda: rebuild["on"],
+        lambda: held["on"],
+    )
+    image = QImage(8, 8, QImage.Format.Format_ARGB32_Premultiplied)
+    painter = QPainter(image)
+    cache.paint(painter, stack)
+    cache.paint(painter, clone)
+    painter.end()
+    assert calls["n"] == 1
+    shared = cache.rasters[stack.id].image
+    assert cache.rasters[clone.id].image is shared
+
+    stack.x_mm += 30.0
+    painter = QPainter(image)
+    cache.paint(painter, stack)
+    painter.end()
+    assert cache.rasters[stack.id].image is shared
+    assert calls["n"] == 1
+
+    held["on"] = False
+    rebuild["on"] = True
+    painter = QPainter(image)
+    cache.paint(painter, stack)
+    painter.end()
+    sharpened = cache.rasters[stack.id]
+    assert sharpened.image is not shared
+    assert sharpened.for_ppm > cache._shared[sharpened.signature].for_ppm
 
 
 def test_preview_reuses_artwork_while_moving(qapp, fixture_dir: Path) -> None:

@@ -155,6 +155,34 @@ def test_dialog_commits_one_undo_and_cancel_restores(qapp, fixture_dir: Path) ->
     assert not document.is_dirty()
 
 
+def test_array_dialog_shares_the_screen_picture(qapp, fixture_dir: Path) -> None:
+    window = MainWindow()
+    window._new_sheet()
+    window.resize(900, 700)
+    window.show()
+    qapp.processEvents()
+    stack = window.document.add_files([fixture_dir / "pour-F_Cu.gbr"])
+    window.document.select(stack.id)
+    window.canvas.repaint()
+
+    dialog = ArrayDialog(window.document, "mm", window)
+    assert window.canvas._array_hold is True
+    dialog._columns.setValue(3)
+    qapp.processEvents()
+    window.canvas.repaint()
+    images = [window.canvas._rasters[item.id].image for item in window.document.stacks]
+    assert len(images) == 3
+    assert images[0] is images[1] is images[2]
+
+    dialog.reject()
+    assert len(window.document.stacks) == 1
+    assert window.canvas._array_hold is False
+    dialog.deleteLater()
+    window.close()
+    window.deleteLater()
+    qapp.processEvents()
+
+
 def test_dialog_stops_at_one_hundred_cells_and_shows_inches(qapp, fixture_dir: Path) -> None:
     del qapp
     document = FilmDocument()

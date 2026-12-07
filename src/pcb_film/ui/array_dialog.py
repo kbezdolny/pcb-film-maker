@@ -92,9 +92,16 @@ class ArrayDialog(QDialog):
             length_from_display(self._gap_y.value(), self._unit),
         )
 
+    def _sheet_canvas(self):  # noqa: ANN201
+        parent = self.parent()
+        return getattr(parent, "canvas", None)
+
     def _preview(self) -> None:
         if self._guard:
             return
+        canvas = self._sheet_canvas()
+        if canvas is not None:
+            canvas.hold_array_preview()
         gap_x, gap_y = self._gaps_mm()
         self._edit.update(self._columns.value(), self._rows.value(), gap_x, gap_y)
 
@@ -103,3 +110,6 @@ class ArrayDialog(QDialog):
             self._edit.commit()
         else:
             self._edit.cancel()
+        canvas = self._sheet_canvas()
+        if canvas is not None:
+            canvas.release_array_preview()
