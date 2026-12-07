@@ -154,6 +154,7 @@ def drag_rotation(canvas, event: QMouseEvent, click_slop_px: float) -> None:
         # One checkpoint for the gesture, the same as a move.
         canvas.document.remember(coalesce_placement=True)
         canvas._rotate_noted = True
+        canvas._gesture = True
         canvas._rotate_last_mm = QPointF(canvas._rotate_start_mm)
         canvas._rotate_sweep = 0.0
     canvas._rotate_sweep += pointer_sweep(canvas._rotate_center, canvas._rotate_last_mm, current)

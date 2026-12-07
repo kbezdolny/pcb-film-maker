@@ -122,11 +122,23 @@ def layer_shapes(layer: FilmLayer, bounds: Bounds) -> tuple[_Shape, ...]:
     return result
 
 
+def _layer_artwork_key(layer: FilmLayer) -> int:
+    """Stable for the life of the process. Copies of one file share it."""
+    key = getattr(layer, "_artwork_key", None)
+    if key is None:
+        key = hash(layer.source_bytes)
+        layer._artwork_key = key
+    return key
+
+
 def stack_artwork_signature(stack: BoardStack) -> tuple:
-    """Identity of the painted copper. Placement and zoom are not part of it."""
+    """Identity of the painted copper. Placement and zoom are not part of it.
+
+    Copies carry the same file bytes, so an array of one board is one picture.
+    """
     return (
         tuple(
-            (layer.id, layer.visible, layer.invert, layer.role is LayerRole.DRILL)
+            (_layer_artwork_key(layer), layer.visible, layer.invert, layer.role is LayerRole.DRILL)
             for layer in stack.layers
         ),
         _bounds_key(stack.crop_bounds_mm()),
