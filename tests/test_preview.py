@@ -109,8 +109,11 @@ def test_raster_keeps_pour_clearance(qapp, fixture_dir: Path) -> None:
     width, height = stack.size_mm()
     image = rasterize_stack_artwork(stack, QRectF(0.0, 0.0, width, height), ppm)
     bounds = stack.crop_bounds_mm()
-    assert _local_color(image, bounds, 10.0, 10.0, ppm).red() > 200
-    assert _local_color(image, bounds, 2.0, 2.0, ppm).red() < 40
+    hole = _local_color(image, bounds, 10.0, 10.0, ppm)
+    assert hole.alpha() == 0
+    ink = _local_color(image, bounds, 2.0, 2.0, ppm)
+    assert ink.red() < 40
+    assert ink.alpha() > 200
 
 
 def test_raster_drill_punches_copper(qapp, fixture_dir: Path) -> None:
@@ -121,8 +124,28 @@ def test_raster_drill_punches_copper(qapp, fixture_dir: Path) -> None:
     width, height = stack.size_mm()
     image = rasterize_stack_artwork(stack, QRectF(0.0, 0.0, width, height), ppm)
     bounds = stack.crop_bounds_mm()
-    assert _local_color(image, bounds, 10.0, 10.0, ppm).red() > 200
-    assert _local_color(image, bounds, 9.2, 10.0, ppm).red() < 40
+    hole = _local_color(image, bounds, 10.0, 10.0, ppm)
+    assert hole.alpha() == 0
+    copper = _local_color(image, bounds, 9.2, 10.0, ppm)
+    assert copper.red() < 40
+    assert copper.alpha() > 200
+
+
+def test_inverted_copper_is_a_hole(qapp, fixture_dir: Path) -> None:
+    del qapp
+    doc = FilmDocument()
+    stack = doc.add_files([fixture_dir / "pour-F_Cu.gbr"])
+    stack.layers[0].invert = True
+    ppm = 8.0
+    width, height = stack.size_mm()
+    image = rasterize_stack_artwork(stack, QRectF(0.0, 0.0, width, height), ppm)
+    bounds = stack.crop_bounds_mm()
+    # The pour was ink. Inverted, that region is bare film.
+    assert _local_color(image, bounds, 2.0, 2.0, ppm).alpha() == 0
+    # The opening was bare. Inverted, it is ink.
+    ink = _local_color(image, bounds, 10.0, 10.0, ppm)
+    assert ink.alpha() > 200
+    assert ink.red() < 40
 
 
 def test_preview_reuses_artwork_while_moving(qapp, fixture_dir: Path) -> None:

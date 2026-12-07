@@ -15,6 +15,7 @@ from PySide6.QtGui import (
     QPen,
     QTransform,
 )
+from PySide6.QtSvg import QSvgGenerator
 from gerbonara import MM
 from gerbonara.graphic_primitives import ArcPoly, Circle
 
@@ -40,6 +41,9 @@ MARK_COLOR = QColor(0, 0, 0)
 NAME_COLOR = QColor(20, 20, 20)
 _BLACK = QColor(0, 0, 0)
 _WHITE = QColor(255, 255, 255)
+# Qt's SVG writer has no destination-out. A clear shape is marked, then the
+# file turns those marks into holes. Nothing else is painted this colour.
+_CLEAR_MARK = QColor(255, 0, 255)
 _NAME_GAP_MM = 0.6
 _NAME_SIDE_MM = 1.5
 _CROP_MARK_MM = 3.0
@@ -167,9 +171,11 @@ def paint_layer(
     rect: QRectF,
     *,
     cull: QRectF | None = None,
+    erase_clear: bool = False,
 ) -> None:
-    # Draw Gerber primitives ourselves. QSvgRenderer drops clear (white) fills
-    # when the target is a PDF, which turns pours into solid blobs.
+    # Draw Gerber primitives ourselves. QSvgRenderer drops clear fills in a PDF,
+    # which turns a pour into one black blob, so a PDF still paints those holes
+    # white. A transparent target erases them instead: the hole is no ink.
     painter.save()
     painter.translate(rect.left(), rect.top())
     painter.setPen(Qt.PenStyle.NoPen)
@@ -184,12 +190,28 @@ def paint_layer(
         shapes = tuple(shape for shape in shapes if shape.bounds.intersects(hit))
     for shape in shapes:
         dark = shape.dark ^ layer.invert
-        painter.setBrush(_BLACK if dark else _WHITE)
+        if dark or not erase_clear:
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            painter.setBrush(_BLACK if dark else _WHITE)
+        elif isinstance(painter.device(), QSvgGenerator):
+            # The writer would otherwise fill the hole with the brush colour.
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            painter.setBrush(_CLEAR_MARK)
+        else:
+            # DestinationOut punches the shape out of whatever ink is already there.
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+            painter.setBrush(_BLACK)
         painter.drawPath(shape.path)
     painter.restore()
 
 
-def paint_stack_artwork_local(painter: QPainter, stack: BoardStack, cull: QRectF | None = None) -> None:
+def paint_stack_artwork_local(
+    painter: QPainter,
+    stack: BoardStack,
+    cull: QRectF | None = None,
+    *,
+    erase_clear: bool = False,
+) -> None:
     width, height = stack.size_mm()
     if width <= 0 or height <= 0:
         return
@@ -200,6 +222,7 @@ def paint_stack_artwork_local(painter: QPainter, stack: BoardStack, cull: QRectF
     painter.setClipRect(local_rect if cull is None else cull, Qt.ClipOperation.IntersectClip)
     # Later files paint over earlier ones. Invert flips that file only.
     # A drill file does not flood the page when inverted; only its holes flip.
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
     for layer in stack.layers:
         if layer.visible and layer.invert and layer.role is not LayerRole.DRILL:
             painter.fillRect(local_rect, _BLACK)
@@ -208,18 +231,18 @@ def paint_stack_artwork_local(painter: QPainter, stack: BoardStack, cull: QRectF
         if not layer.visible:
             continue
 
-        paint_layer(painter, layer, bounds, local_rect, cull=cull)
+        paint_layer(painter, layer, bounds, local_rect, cull=cull, erase_clear=erase_clear)
     painter.restore()
 
 
-def paint_stack_artwork(painter: QPainter, stack: BoardStack) -> None:
+def paint_stack_artwork(painter: QPainter, stack: BoardStack, *, erase_clear: bool = False) -> None:
     width, height = stack.size_mm()
     if width <= 0 or height <= 0:
         return
 
     painter.save()
     painter.setTransform(stack_page_transform(stack), True)
-    paint_stack_artwork_local(painter, stack)
+    paint_stack_artwork_local(painter, stack, erase_clear=erase_clear)
     painter.restore()
 
 
@@ -249,7 +272,8 @@ def rasterize_stack_artwork(stack: BoardStack, region: QRectF, pixels_per_mm: fl
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         painter.scale(pixel_w / width, pixel_h / height)
         painter.translate(-region.left(), -region.top())
-        paint_stack_artwork_local(painter, stack, None if full else region)
+        # The screen picture is transparent. White paper, or a checkerboard, shows through a hole.
+        paint_stack_artwork_local(painter, stack, None if full else region, erase_clear=True)
     finally:
         painter.end()
     return image
@@ -460,9 +484,10 @@ def paint_paper(
     *,
     highlight_id: str | None,
     highlight_ids: Sequence[str] | None = None,
-    paint_artwork: Callable[[QPainter, BoardStack], None] = paint_stack_artwork,
+    paint_artwork: Callable[[QPainter, BoardStack], None] | None = None,
     stacks: Sequence[BoardStack] | None = None,
     include_paper: bool = True,
+    erase_clear: bool = False,
 ) -> None:
     if include_paper:
         width, height = document.page.size_mm()
@@ -474,11 +499,18 @@ def paint_paper(
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(paper)
 
+    draw = paint_artwork
+    if draw is None:
+        clear = erase_clear
+
+        def draw(painter: QPainter, stack: BoardStack) -> None:
+            paint_stack_artwork(painter, stack, erase_clear=clear)
+
     for stack in document.stacks if stacks is None else stacks:
         if not stack.visible:
             continue
 
-        paint_artwork(painter, stack)
+        draw(painter, stack)
         paint_stack_overlays(painter, stack)
     ids = list(highlight_ids) if highlight_ids is not None else ([highlight_id] if highlight_id else [])
     grouped = len(ids) > 1
@@ -495,9 +527,10 @@ def paint_document(
     highlight_id: str | None,
     include_backdrop: bool = False,
     highlight_ids: Sequence[str] | None = None,
-    paint_artwork: Callable[[QPainter, BoardStack], None] = paint_stack_artwork,
+    paint_artwork: Callable[[QPainter, BoardStack], None] | None = None,
     stacks: Sequence[BoardStack] | None = None,
     include_paper: bool = True,
+    erase_clear: bool = False,
     clip: QRectF | None = None,
 ) -> None:
     if include_backdrop:
@@ -514,5 +547,6 @@ def paint_document(
         paint_artwork=paint_artwork,
         stacks=stacks,
         include_paper=include_paper,
+        erase_clear=erase_clear,
     )
     painter.restore()

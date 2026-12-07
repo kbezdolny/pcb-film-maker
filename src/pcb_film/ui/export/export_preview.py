@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from pcb_film.sheet.document import FilmDocument
@@ -82,6 +82,12 @@ class ExportPreview(QWidget):
             scale, origin_x, origin_y = self._placement(fit)
             if self._checkerboard:
                 self._paint_checker(painter, self._map_rect(bounds, fit, scale, origin_x, origin_y))
+                # Holes are erased in a transparent picture, then laid over the checkerboard.
+                # Erasing on the widget itself would punch through the checkerboard.
+                painter.drawImage(
+                    QPointF(0.0, 0.0),
+                    self._transparent_film(bounds, fit, scale, origin_x, origin_y),
+                )
             elif not self._include_paper:
                 painter.fillRect(self._map_rect(bounds, fit, scale, origin_x, origin_y), PAPER_FILL)
 
@@ -89,18 +95,17 @@ class ExportPreview(QWidget):
             # which is the same painter the file uses. The red outline is not part of that call.
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.translate(origin_x, origin_y)
-            painter.scale(scale, scale)
-            painter.translate(-fit.left(), -fit.top())
-            paint_document(
-                painter,
-                self._film.document,
-                highlight_id=None,
-                include_backdrop=False,
-                stacks=list(self._stacks),
-                include_paper=self._include_paper,
-                clip=bounds,
-            )
+            self._apply_fit(painter, fit, scale, origin_x, origin_y)
+            if not self._checkerboard:
+                paint_document(
+                    painter,
+                    self._film.document,
+                    highlight_id=None,
+                    include_backdrop=False,
+                    stacks=list(self._stacks),
+                    include_paper=self._include_paper,
+                    clip=bounds,
+                )
             if self._red:
                 pen = QPen(_RED)
                 pen.setCosmetic(True)
@@ -122,6 +127,45 @@ class ExportPreview(QWidget):
         origin_x = _MARGIN_PX + (avail_w - drawn_w) / 2.0
         origin_y = _MARGIN_PX + (avail_h - drawn_h) / 2.0
         return scale, origin_x, origin_y
+
+    def _apply_fit(self, painter: QPainter, fit: QRectF, scale: float, origin_x: float, origin_y: float) -> None:
+        painter.translate(origin_x, origin_y)
+        painter.scale(scale, scale)
+        painter.translate(-fit.left(), -fit.top())
+
+    def _transparent_film(
+        self,
+        bounds: QRectF,
+        fit: QRectF,
+        scale: float,
+        origin_x: float,
+        origin_y: float,
+    ) -> QImage:
+        ratio = max(1.0, self.devicePixelRatioF())
+        image = QImage(
+            max(1, int(round(self.width() * ratio))),
+            max(1, int(round(self.height() * ratio))),
+            QImage.Format.Format_ARGB32_Premultiplied,
+        )
+        image.setDevicePixelRatio(ratio)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            self._apply_fit(painter, fit, scale, origin_x, origin_y)
+            paint_document(
+                painter,
+                self._film.document,
+                highlight_id=None,
+                include_backdrop=False,
+                stacks=list(self._stacks),
+                include_paper=False,
+                erase_clear=True,
+                clip=bounds,
+            )
+        finally:
+            painter.end()
+        return image
 
     def _map_rect(
         self,

@@ -6,8 +6,9 @@ import re
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QImageReader
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QImage, QImageReader, QPainter
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel
 
@@ -201,6 +202,79 @@ def test_content_png_is_transparent_and_jpeg_is_white(qapp, fixture_dir: Path, t
     jpeg_loaded = QImage(str(jpeg))
     assert jpeg_loaded.pixelColor(0, 0).red() == 255
     assert QImageReader(str(jpeg)).size() == jpeg_loaded.size()
+
+
+def _render_svg(path: Path, side: int = 80) -> QImage:
+    renderer = QSvgRenderer(str(path))
+    assert renderer.isValid()
+    image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    renderer.render(painter, QRectF(0, 0, side, side))
+    painter.end()
+    return image
+
+
+def _color_at(image: QImage, left: float, top: float, width: float, height: float, x_mm: float, y_mm: float):
+    px = int((x_mm - left) / width * image.width())
+    py = int((y_mm - top) / height * image.height())
+    px = min(max(px, 0), image.width() - 1)
+    py = min(max(py, 0), image.height() - 1)
+    return image.pixelColor(px, py)
+
+
+def test_clearance_is_transparent_in_a_drawing_and_white_on_paper(qapp, fixture_dir: Path, tmp_path: Path) -> None:
+    del qapp
+    document = FilmDocument()
+    stack = document.add_files([fixture_dir / "pour-F_Cu.gbr"])
+    stack.show_name = False
+    stack.show_frame = False
+    stack.show_crop_marks = False
+    stack.x_mm = 10.0
+    stack.y_mm = 10.0
+    document.select(None)
+    stacks = list(plan_export(document).written)
+    bounds = content_bounds(stacks)
+    center = (stack.x_mm + 10.0, stack.y_mm + 10.0)
+    corner = (stack.x_mm + 2.0, stack.y_mm + 2.0)
+
+    png = tmp_path / "pour.png"
+    export_png(document, png, stacks=stacks, whole_paper=False, dpi=100)
+    loaded = QImage(str(png))
+    assert _color_at(loaded, bounds.left(), bounds.top(), bounds.width(), bounds.height(), *center).alpha() == 0
+    ink = _color_at(loaded, bounds.left(), bounds.top(), bounds.width(), bounds.height(), *corner)
+    assert ink.alpha() > 200
+    assert ink.red() < 40
+
+    page = document.page.size_mm()
+    paper = tmp_path / "page.png"
+    export_png(document, paper, stacks=stacks, whole_paper=True, dpi=72)
+    paged = QImage(str(paper))
+    hole = _color_at(paged, 0.0, 0.0, page[0], page[1], *center)
+    assert hole.red() > 200
+    assert hole.alpha() == 255
+
+    jpeg = tmp_path / "pour.jpg"
+    export_jpeg(document, jpeg, stacks=stacks, whole_paper=False, dpi=100)
+    flat = QImage(str(jpeg))
+    assert _color_at(flat, bounds.left(), bounds.top(), bounds.width(), bounds.height(), *center).red() > 200
+
+    svg = tmp_path / "pour.svg"
+    export_svg(document, svg, stacks=stacks, whole_paper=False)
+    drawn = _render_svg(svg)
+    assert drawn.pixelColor(40, 40).alpha() == 0
+    svg_ink = drawn.pixelColor(8, 8)
+    assert svg_ink.alpha() > 200
+    assert svg_ink.red() < 40
+
+    stack.layers[0].invert = True
+    inverted_svg = tmp_path / "inverted.svg"
+    export_svg(document, inverted_svg, stacks=stacks, whole_paper=False)
+    inverted = _render_svg(inverted_svg)
+    assert inverted.pixelColor(8, 8).alpha() == 0
+    opening = inverted.pixelColor(40, 40)
+    assert opening.alpha() > 200
+    assert opening.red() < 40
 
 
 def test_oversized_raster_names_the_chosen_density(qapp, tmp_path: Path) -> None:
