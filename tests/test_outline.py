@@ -3,7 +3,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QRectF
+from gerbonara.apertures import CircleAperture
 from gerbonara.graphic_objects import Arc, Line, Region
 from gerbonara.rs274x import GerberFile
 from gerbonara.utils import MM
@@ -11,7 +12,7 @@ from gerbonara.utils import MM
 from pcb_film.sheet.document import FilmDocument
 from pcb_film.io.gerber_load import FilmLayer
 from pcb_film.paint.outline import offset_outward, outline_loops_local
-from pcb_film.paint.render import outline_frame_path
+from pcb_film.paint.render import outline_frame_path, rasterize_stack_artwork
 from pcb_film.io.roles import LayerRole
 from pcb_film.sheet.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 from pcb_film.ui.window.main_window import MainWindow
@@ -97,6 +98,27 @@ def test_a_loop_that_crosses_itself_is_dropped_and_crossing_boards_both_stay() -
     assert outline_loops_local(bowtie) == ()
     crossing = outline_loops_local(_stack([*_square(0, 0, 10), *_square(5, 5, 10)]))
     assert len(crossing) == 2
+
+
+def test_an_inverted_outline_does_not_fill_the_crop_box(qapp) -> None:
+    del qapp
+    stack = _stack([Arc.from_circle(0, 0, 5, aperture=CircleAperture(0.1, unit=MM))])
+    stack.layers[0].invert = True
+    stack.show_name = False
+    stack.show_crop_marks = False
+    width, height = stack.size_mm()
+    ppm = 8.0
+    region = QRectF(0.0, 0.0, width, height)
+    outlined = rasterize_stack_artwork(stack, region, ppm)
+    # The corner of the square crop sits outside the circle.
+    assert outlined.pixelColor(2, 2).alpha() == 0
+    center = outlined.pixelColor(int(width * ppm / 2), int(height * ppm / 2))
+    assert center.alpha() > 200
+    assert center.red() < 40
+
+    stack.frame_shape = FRAME_RECTANGLE
+    boxed = rasterize_stack_artwork(stack, region, ppm)
+    assert boxed.pixelColor(2, 2).alpha() > 200
 
 
 def test_a_circle_and_an_arc_are_closed_outlines() -> None:

@@ -142,6 +142,7 @@ def stack_artwork_signature(stack: BoardStack) -> tuple:
             for layer in stack.layers
         ),
         _bounds_key(stack.crop_bounds_mm()),
+        stack.frame_shape,
     )
 
 
@@ -217,6 +218,27 @@ def paint_layer(
     painter.restore()
 
 
+def _outline_flood_path(stack: BoardStack) -> QPainterPath | None:
+    """Interior of the outline frame. A rectangle frame floods the crop box."""
+    if stack.frame_shape != FRAME_OUTLINE:
+        return None
+    loops = outline_loops_local(stack)
+    if not loops:
+        return None
+    path = QPainterPath()
+    path.setFillRule(Qt.FillRule.WindingFill)
+    for loop in loops:
+        if len(loop) < 3:
+            continue
+        path.moveTo(loop[0][0], loop[0][1])
+        for x, y in loop[1:]:
+            path.lineTo(x, y)
+        path.closeSubpath()
+    if path.isEmpty():
+        return None
+    return path
+
+
 def paint_stack_artwork_local(
     painter: QPainter,
     stack: BoardStack,
@@ -235,9 +257,17 @@ def paint_stack_artwork_local(
     # Later files paint over earlier ones. Invert flips that file only.
     # A drill file does not flood the page when inverted; only its holes flip.
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    flood = _outline_flood_path(stack)
     for layer in stack.layers:
         if layer.visible and layer.invert and layer.role is not LayerRole.DRILL:
-            painter.fillRect(local_rect, _BLACK)
+            if flood is None:
+                painter.fillRect(local_rect, _BLACK)
+            else:
+                # The crop box is the outline's rectangle. A round board would
+                # otherwise fill the corners, the same as a rectangle frame.
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(_BLACK)
+                painter.drawPath(flood)
             break
     for layer in stack.layers:
         if not layer.visible:
