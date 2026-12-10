@@ -13,6 +13,18 @@ def test_guess_kicad_names() -> None:
     assert guess_role(Path("mystery.gbr")) is LayerRole.UNKNOWN
 
 
+def test_eagle_layer_first_names() -> None:
+    assert guess_role(Path("copper_top.gbr")) is LayerRole.COPPER_FRONT
+    assert guess_role(Path("copper_bottom.gbr")) is LayerRole.COPPER_BACK
+    assert guess_role(Path("silkscreen_top.gbr")) is LayerRole.SILK_FRONT
+    assert guess_role(Path("silkscreen_bottom.gbr")) is LayerRole.SILK_BACK
+    assert guess_role(Path("soldermask_top.gbr")) is LayerRole.MASK_FRONT
+    assert guess_role(Path("soldermask_bottom.gbr")) is LayerRole.MASK_BACK
+    assert guess_role(Path("solderpaste_top.gbr")) is LayerRole.PASTE_FRONT
+    assert guess_role(Path("solderpaste_bottom.gbr")) is LayerRole.PASTE_BACK
+    assert guess_role(Path("profile.gbr")) is LayerRole.EDGE_CUTS
+
+
 def test_legacy_extensions() -> None:
     assert guess_role(Path("top.gtl")) is LayerRole.COPPER_FRONT
     assert guess_role(Path("bottom.gbl")) is LayerRole.COPPER_BACK
