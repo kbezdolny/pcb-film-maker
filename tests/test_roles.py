@@ -16,4 +16,23 @@ def test_guess_kicad_names() -> None:
 def test_legacy_extensions() -> None:
     assert guess_role(Path("top.gtl")) is LayerRole.COPPER_FRONT
     assert guess_role(Path("bottom.gbl")) is LayerRole.COPPER_BACK
+    assert guess_role(Path("top.gts")) is LayerRole.MASK_FRONT
+    assert guess_role(Path("bottom.gbs")) is LayerRole.MASK_BACK
+    assert guess_role(Path("top.gto")) is LayerRole.SILK_FRONT
+    assert guess_role(Path("bottom.gbo")) is LayerRole.SILK_BACK
+    assert guess_role(Path("top.gtp")) is LayerRole.PASTE_FRONT
+    assert guess_role(Path("bottom.gbp")) is LayerRole.PASTE_BACK
+    assert guess_role(Path("board.gko")) is LayerRole.EDGE_CUTS
+    assert guess_role(Path("Board.GKO")) is LayerRole.EDGE_CUTS
+    assert guess_role(Path("board-gko.gbr")) is LayerRole.EDGE_CUTS
+    assert guess_role(Path("board.gm1")) is LayerRole.EDGE_CUTS
+    assert guess_role(Path("board.gm10")) is LayerRole.UNKNOWN
+    assert guess_role(Path("board.gm13")) is LayerRole.UNKNOWN
+    assert guess_role(Path("board.drl")) is LayerRole.DRILL
+    assert guess_role(Path("board.xln")) is LayerRole.DRILL
+    assert guess_role(Path("board.exc")) is LayerRole.DRILL
+    assert guess_role(Path("board-PTH.exc")) is LayerRole.DRILL
+    assert guess_role(Path("board-NPTH.exc")) is LayerRole.DRILL
     assert looks_like_excellon(Path("holes.drl"))
+    assert looks_like_excellon(Path("holes.exc"))
+    assert looks_like_excellon(Path("holes.xln"))

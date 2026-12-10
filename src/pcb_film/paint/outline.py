@@ -1,11 +1,12 @@
 """Closed board outlines from the first Edge.Cuts layer.
 
-Lines and arcs contribute their centerline. The pen width is ignored. A filled
-region or a circle contributes its boundary. Ends meet within 0.01 mm, the same
-error the painter allows when it flattens an arc. Each returned loop is an
-outermost closed outline in local millimetres, Y down, the same space the frame
-is drawn in. A hole, an island inside a hole, a loop that crosses itself, and an
-open scrap are left out.
+Lines and arcs contribute their centerline. A filled region or a circle
+contributes its boundary. Ends meet within 0.01 mm, the same error the painter
+allows when it flattens an arc, or when the round ends of the two strokes touch.
+A stroke that runs past that meeting and turns back is cut off there. Each
+returned loop is an outermost closed outline in local millimetres, Y down, the
+same space the frame is drawn in. A hole, an island inside a hole, a loop that
+crosses itself, and an open scrap are left out.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ def outline_loops_local(stack: BoardStack) -> tuple[tuple[Point, ...], ...]:
 def _local_loops(edge: FilmLayer, bounds: Bounds) -> list[tuple[Point, ...]]:
     closed, pieces = _collect(edge)
     closed.extend(_chain(pieces))
-    usable = [loop for loop in (_clean(loop) for loop in closed) if _usable(loop)]
+    usable = [loop for loop in (_clean(_trim_spikes(_clean(loop))) for loop in closed) if _usable(loop)]
     outermost = [
         loop
         for index, loop in enumerate(usable)
@@ -55,15 +56,31 @@ def _local_loops(edge: FilmLayer, bounds: Bounds) -> list[tuple[Point, ...]]:
     return [tuple(_to_local(bounds, point) for point in loop) for loop in outermost]
 
 
-def _collect(edge: FilmLayer) -> tuple[list[list[Point]], list[list[Point]]]:
+class _Run:
+    """One open stroke chain, with the pen radius at each end."""
+
+    __slots__ = ("points", "start_r", "end_r")
+
+    def __init__(self, points: list[Point], radius: float) -> None:
+        self.points = points
+        self.start_r = radius
+        self.end_r = radius
+
+    def reversed(self) -> _Run:
+        run = _Run(list(reversed(self.points)), self.end_r)
+        run.end_r = self.start_r
+        return run
+
+
+def _collect(edge: FilmLayer) -> tuple[list[list[Point]], list[_Run]]:
     closed: list[list[Point]] = []
-    pieces: list[list[Point]] = []
+    pieces: list[_Run] = []
     for primitive in _primitives(edge):
-        kind, points = _trace(primitive)
+        kind, points, radius = _trace(primitive)
         if kind == "closed":
             closed.append(points)
         elif kind == "open":
-            pieces.append(points)
+            pieces.append(_Run(points, radius))
     return closed, pieces
 
 
@@ -71,31 +88,40 @@ def _primitives(edge: FilmLayer) -> tuple:
     return tuple(primitive for obj in edge.document.objects for primitive in obj.to_primitives(MM))
 
 
-def _trace(primitive: object) -> tuple[str, list[Point]]:
+def _pen_radius(primitive: object) -> float:
+    width = getattr(primitive, "width", 0.0)
+    if isinstance(width, bool) or not isinstance(width, (int, float)):
+        return 0.0
+    return max(0.0, float(width) * 0.5)
+
+
+def _trace(primitive: object) -> tuple[str, list[Point], float]:
     if isinstance(primitive, Line):
         if math.dist((primitive.x1, primitive.y1), (primitive.x2, primitive.y2)) <= 1e-9:
-            return "skip", []
-        return "open", [(primitive.x1, primitive.y1), (primitive.x2, primitive.y2)]
+            return "skip", [], 0.0
+        return "open", [(primitive.x1, primitive.y1), (primitive.x2, primitive.y2)], _pen_radius(primitive)
     if isinstance(primitive, Arc):
         return _trace_arc(primitive)
     if isinstance(primitive, Circle):
-        return "closed", _circle_points(primitive.x, primitive.y, primitive.r)
+        return "closed", _circle_points(primitive.x, primitive.y, primitive.r), 0.0
     if isinstance(primitive, (ArcPoly, Rectangle)):
         poly = primitive if isinstance(primitive, ArcPoly) else primitive.to_arc_poly()
-        return "closed", _poly_points(poly)
-    return "skip", []
+        return "closed", _poly_points(poly), 0.0
+    return "skip", [], 0.0
 
 
-def _trace_arc(arc: Arc) -> tuple[str, list[Point]]:
+def _trace_arc(arc: Arc) -> tuple[str, list[Point], float]:
     radius = math.dist((arc.x1, arc.y1), (arc.cx, arc.cy))
     if arc.is_circle:
-        return "closed", _circle_points(arc.cx, arc.cy, radius)
+        return "closed", _circle_points(arc.cx, arc.cy, radius), 0.0
     if radius <= 1e-9:
         if math.dist((arc.x1, arc.y1), (arc.x2, arc.y2)) <= 1e-9:
-            return "skip", []
-        return "open", [(arc.x1, arc.y1), (arc.x2, arc.y2)]
-    return "open", list(
-        approximate_arc(arc.cx, arc.cy, arc.x1, arc.y1, arc.x2, arc.y2, arc.clockwise, max_error=_CLOSE_MM)
+            return "skip", [], 0.0
+        return "open", [(arc.x1, arc.y1), (arc.x2, arc.y2)], _pen_radius(arc)
+    return (
+        "open",
+        list(approximate_arc(arc.cx, arc.cy, arc.x1, arc.y1, arc.x2, arc.y2, arc.clockwise, max_error=_CLOSE_MM)),
+        _pen_radius(arc),
     )
 
 
@@ -133,17 +159,27 @@ def _poly_points(poly: ArcPoly) -> list[Point]:
     return points
 
 
-def _chain(pieces: list[list[Point]]) -> list[list[Point]]:
+def _reach(left: float, right: float) -> float:
+    """How far two stroke ends may sit apart and still be the same corner.
+
+    0.01 mm is the centerline rule. A round pen also counts as touching when the
+    two caps meet, which is how an EasyEDA outline draws a closed board.
+    """
+    return max(_CLOSE_MM, left + right)
+
+
+def _chain(pieces: list[_Run]) -> list[list[Point]]:
     closed: list[list[Point]] = []
     pending = pieces
     while pending:
-        nxt: list[list[Point]] = []
+        nxt: list[_Run] = []
         progressed = False
         for piece in pending:
-            if len(piece) >= 3 and math.dist(piece[0], piece[-1]) <= _CLOSE_MM:
-                if math.dist(piece[0], piece[-1]) > 1e-9:
-                    piece = piece[:-1]
-                closed.append(piece)
+            points = piece.points
+            if len(points) >= 3 and math.dist(points[0], points[-1]) <= _reach(piece.start_r, piece.end_r):
+                if math.dist(points[0], points[-1]) <= 1e-6:
+                    points = points[:-1]
+                closed.append(points)
                 progressed = True
             else:
                 nxt.append(piece)
@@ -165,13 +201,60 @@ def _chain(pieces: list[list[Point]]) -> list[list[Point]]:
     return closed
 
 
-def _try_join(left: list[Point], right: list[Point]) -> list[Point] | None:
+def _try_join(left: _Run, right: _Run) -> _Run | None:
     for reverse_left, reverse_right in ((False, False), (False, True), (True, False), (True, True)):
-        start = list(reversed(left)) if reverse_left else left
-        end = list(reversed(right)) if reverse_right else right
-        if math.dist(start[-1], end[0]) <= _CLOSE_MM:
-            return [*start, *end[1:]]
+        start = left.reversed() if reverse_left else left
+        end = right.reversed() if reverse_right else right
+        if math.dist(start.points[-1], end.points[0]) > _reach(start.end_r, end.start_r):
+            continue
+        if math.dist(start.points[-1], end.points[0]) <= 1e-6:
+            points = [*start.points, *end.points[1:]]
+        else:
+            points = [*start.points, *end.points]
+        merged = _Run(points, start.start_r)
+        merged.end_r = end.end_r
+        return merged
     return None
+
+
+def _trim_spikes(points: list[Point]) -> list[Point]:
+    """Drop a tip the path reaches and then walks back along."""
+    for _ in range(len(points)):
+        if len(points) < 3:
+            return points
+        kept: list[Point] = []
+        dropped = False
+        count = len(points)
+        for index in range(count):
+            before = points[(index - 1) % count]
+            tip = points[index]
+            after = points[(index + 1) % count]
+            if _is_spike_tip(before, tip, after):
+                dropped = True
+                continue
+            kept.append(tip)
+        points = kept
+        if not dropped:
+            return points
+    return points
+
+
+def _is_spike_tip(before: Point, tip: Point, after: Point) -> bool:
+    if math.dist(after, tip) <= _CLOSE_MM:
+        return False
+    return _on_segment(after, before, tip)
+
+
+def _on_segment(point: Point, start: Point, end: Point) -> bool:
+    vx, vy = end[0] - start[0], end[1] - start[1]
+    length2 = vx * vx + vy * vy
+    if length2 <= 1e-18:
+        return math.dist(point, start) <= _CLOSE_MM
+    scale = ((point[0] - start[0]) * vx + (point[1] - start[1]) * vy) / length2
+    if scale < -1e-6 or scale > 1.0 + 1e-6:
+        return False
+    nearest = (start[0] + scale * vx, start[1] + scale * vy)
+    return math.dist(point, nearest) <= _CLOSE_MM
 
 
 def _clean(points: list[Point]) -> list[Point]:

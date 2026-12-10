@@ -10,6 +10,19 @@ from pcb_film.io.roles import LayerRole
 from pcb_film.sheet.stack import BoardStack
 
 
+def test_protel_outline_and_excellon_suffix(tmp_path: Path, fixture_dir: Path) -> None:
+    outline = tmp_path / "board.gko"
+    outline.write_bytes((fixture_dir / "board-Edge_Cuts.gbr").read_bytes())
+    drill = tmp_path / "board.exc"
+    drill.write_bytes((fixture_dir / "board.drl").read_bytes())
+    stack = BoardStack(name="board")
+    stack.add_files([outline, drill])
+    assert stack.layers[0].role is LayerRole.EDGE_CUTS
+    assert stack.edge_layer() is stack.layers[0]
+    assert stack.layers[1].role is LayerRole.DRILL
+    assert stack.layers[1].invert
+
+
 def test_load_copper_bounds(fixture_dir: Path) -> None:
     layer = load_layer(fixture_dir / "board-F_Cu.gbr")
     assert layer.role is LayerRole.COPPER_FRONT

@@ -20,7 +20,9 @@ class LayerRole(Enum):
 
 
 _RULES: tuple[tuple[re.Pattern[str], LayerRole], ...] = (
-    (re.compile(r"edge.?cuts|outline|profile|-gko|gm1", re.I), LayerRole.EDGE_CUTS),
+    # `.gko` is the outline suffix. `-gko` still matches a hyphenated stem.
+    # `gm1` is only that layer: `gm10` and the rest are other mechanical files.
+    (re.compile(r"edge.?cuts|outline|profile|[.-]gko|gm1(?!\d)", re.I), LayerRole.EDGE_CUTS),
     (re.compile(r"f[._-]?cu|top[-_.]?cu|\.gtl$|topcopper", re.I), LayerRole.COPPER_FRONT),
     (re.compile(r"b[._-]?cu|bottom[-_.]?cu|\.gbl$", re.I), LayerRole.COPPER_BACK),
     (re.compile(r"f[._-]?mask|\.gts$|top[-_.]?mask", re.I), LayerRole.MASK_FRONT),
@@ -29,7 +31,7 @@ _RULES: tuple[tuple[re.Pattern[str], LayerRole], ...] = (
     (re.compile(r"b[._-]?silk|\.gbo$", re.I), LayerRole.SILK_BACK),
     (re.compile(r"f[._-]?paste|\.gtp$", re.I), LayerRole.PASTE_FRONT),
     (re.compile(r"b[._-]?paste|\.gbp$", re.I), LayerRole.PASTE_BACK),
-    (re.compile(r"\.drl$|\.xln$|drill|npth|plated", re.I), LayerRole.DRILL),
+    (re.compile(r"\.drl$|\.xln$|\.exc$|drill|npth|plated", re.I), LayerRole.DRILL),
 )
 
 _EXCELLON_SUFFIXES = {".drl", ".xln", ".exc"}

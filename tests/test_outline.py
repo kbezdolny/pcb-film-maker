@@ -18,17 +18,18 @@ from pcb_film.sheet.stack import FRAME_OUTLINE, FRAME_RECTANGLE, BoardStack
 from pcb_film.ui.window.main_window import MainWindow
 
 
-def _line(x1: float, y1: float, x2: float, y2: float) -> Line:
-    return Line(x1, y1, x2, y2, aperture=None, unit=MM)
+def _line(x1: float, y1: float, x2: float, y2: float, width: float | None = None) -> Line:
+    aperture = None if width is None else CircleAperture(width, unit=MM)
+    return Line(x1, y1, x2, y2, aperture=aperture, unit=MM)
 
 
-def _square(x: float, y: float, size: float) -> list[Line]:
+def _square(x: float, y: float, size: float, width: float | None = None) -> list[Line]:
     x2, y2 = x + size, y + size
     return [
-        _line(x, y, x2, y),
-        _line(x2, y, x2, y2),
-        _line(x2, y2, x, y2),
-        _line(x, y2, x, y),
+        _line(x, y, x2, y, width),
+        _line(x2, y, x2, y2, width),
+        _line(x2, y2, x, y2, width),
+        _line(x, y2, x, y, width),
     ]
 
 
@@ -67,12 +68,46 @@ def test_open_edge_has_no_outline() -> None:
 
 
 def test_a_small_gap_still_closes_and_a_wider_one_does_not() -> None:
-    closed = _square(0, 0, 10)
-    closed[-1] = _line(0, 10, 0, 0.005)
+    # A hairline pen does not bridge the wider gap. Only the 0.01 mm rule does.
+    closed = _square(0, 0, 10, width=0.001)
+    closed[-1] = _line(0, 10, 0, 0.005, width=0.001)
     assert len(outline_loops_local(_stack(closed))) == 1
-    opened = _square(0, 0, 10)
-    opened[-1] = _line(0, 10, 0, 0.02)
+    opened = _square(0, 0, 10, width=0.001)
+    opened[-1] = _line(0, 10, 0, 0.02, width=0.001)
     assert outline_loops_local(_stack(opened)) == ()
+
+
+def test_touching_pen_ends_close_and_a_tail_is_cut_back() -> None:
+    width = 0.254
+    closed = _square(0, 0, 10, width=width)
+    closed[-1] = _line(0, 10, 0, 0.2, width=width)
+    assert len(outline_loops_local(_stack(closed))) == 1
+
+    opened = _square(0, 0, 10, width=width)
+    opened[-1] = _line(0, 10, 0, 1.0, width=width)
+    assert outline_loops_local(_stack(opened)) == ()
+
+    overshoot = [
+        _line(0, 0, 10.2, 0, width=width),
+        _line(10, 0, 10, 10, width=width),
+        _line(10, 10, 0, 10, width=width),
+        _line(0, 10, 0, 0, width=width),
+    ]
+    loops = outline_loops_local(_stack(overshoot))
+    assert len(loops) == 1
+    left, top, right, bottom = _bounds(loops[0])
+    assert abs((right - left) - 10.0) < 0.05
+    assert abs((bottom - top) - 10.0) < 0.05
+
+
+def test_easyeda_outline_closes_where_the_pen_ends_touch(fixture_dir: Path) -> None:
+    stack = FilmDocument().add_files([fixture_dir / "Gerber_BoardOutlineLayer.GKO"])
+    loops = outline_loops_local(stack)
+    assert len(loops) == 1
+    left, top, right, bottom = _bounds(loops[0])
+    # The board, not the open connector strokes that share the layer.
+    assert abs((right - left) - 70.231) < 0.05
+    assert abs((bottom - top) - 26.95) < 0.05
 
 
 def test_a_hole_is_left_bare_and_separate_boards_are_both_framed() -> None:
