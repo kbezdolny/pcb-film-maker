@@ -55,7 +55,8 @@ from pcb_film.ui.window.start_page import StartPage
 PROJECT_FILTER = "PCB Film (*.pcbf)"
 GERBER_FILTER = (
     "CAM files (*.gbr *.gbl *.gtl *.gbs *.gts *.gbo *.gto *.gbp *.gtp "
-    "*.gm1 *.gko *.drl *.xln *.exc *.ger);;All files (*.*)"
+    "*.gm1 *.gko *.gml *.dim *.mil *.cmp *.sol *.sld *.stc *.sts *.plc *.pls "
+    "*.crc *.crs *.drl *.xln *.exc *.ger);;All files (*.*)"
 )
 # The inspector opens at this width. The user can still drag the edge.
 _INSPECTOR_WIDTH = 300
