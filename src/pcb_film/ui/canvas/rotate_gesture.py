@@ -104,7 +104,7 @@ def rotate_cursor(pixel_ratio: float = 1.0, turn_deg: float = 0.0) -> QCursor:
 def rotation_corner(canvas, mm: QPointF) -> tuple[BoardStack, int] | None:
     """The selected corner under the pointer, when the pointer is outside every board."""
     selected = canvas.document.selected_stacks()
-    if not selected:
+    if not selected or all(stack.pinned for stack in selected):
         return None
     for stack in canvas.document.stacks:
         if stack_page_polygon(stack).containsPoint(mm, Qt.FillRule.OddEvenFill):
@@ -127,17 +127,19 @@ def rotation_corner(canvas, mm: QPointF) -> tuple[BoardStack, int] | None:
 
 
 def arm_rotate(canvas, stack: BoardStack, corner: int, mm: QPointF, pos: QPoint) -> None:
-    selected = canvas.document.selected_stacks()
+    free = canvas.document.movable_stacks()
+    if not free:
+        return
     canvas._rotate_armed = True
     canvas._rotate_noted = False
     canvas._rotate_stack_id = stack.id
     canvas._rotate_corner = corner
-    # One pivot for the whole selection. A single board's box center is its own center.
-    canvas._rotate_center = group_center(tuple(stack_page_polygon(item) for item in selected))
+    # One pivot for the stacks that can turn. A pinned board stays out of that center.
+    canvas._rotate_center = group_center(tuple(stack_page_polygon(item) for item in free))
     canvas._rotate_start_mm = QPointF(mm)
     canvas._rotate_last_mm = QPointF(mm)
     canvas._rotate_sweep = 0.0
-    canvas._rotate_starts = {item.id: (item.x_mm, item.y_mm, item.rotation_deg) for item in selected}
+    canvas._rotate_starts = {item.id: (item.x_mm, item.y_mm, item.rotation_deg) for item in free}
     canvas._drag_origin = pos
     canvas._drag_armed = False
     show_rotate_cursor(canvas)
@@ -160,7 +162,11 @@ def drag_rotation(canvas, event: QMouseEvent, click_slop_px: float) -> None:
     canvas._rotate_sweep += pointer_sweep(canvas._rotate_center, canvas._rotate_last_mm, current)
     canvas._rotate_last_mm = current
     grabbed = canvas._rotate_starts.get(canvas._rotate_stack_id or "")
-    grabbed_rotation = 0.0 if grabbed is None else grabbed[2]
+    if grabbed is None:
+        held = canvas.document.stack_by_id(canvas._rotate_stack_id or "")
+        grabbed_rotation = 0.0 if held is None else held.rotation_deg
+    else:
+        grabbed_rotation = grabbed[2]
     shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
     delta = rotation_delta(grabbed_rotation, canvas._rotate_sweep, snap=shift)
     for stack in canvas.document.stacks:

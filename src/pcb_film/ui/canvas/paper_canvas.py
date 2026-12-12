@@ -399,6 +399,10 @@ class PaperCanvas(QWidget):
             self.update()
             return
 
+        if not self._drag_starts:
+            self.update()
+            return
+
         if not self._drag_noted:
             self.document.remember(coalesce_placement=True)
             self._drag_noted = True
@@ -530,7 +534,7 @@ class PaperCanvas(QWidget):
         self._press_stack = stack
         self._collapse_on_release = collapse
         self._drag_starts = {
-            item.id: QPointF(item.x_mm, item.y_mm) for item in self.document.selected_stacks()
+            item.id: QPointF(item.x_mm, item.y_mm) for item in self.document.movable_stacks()
         }
 
     def _begin_marquee(self, origin_mm: QPointF, pos: QPoint, *, additive: bool) -> None:
@@ -576,27 +580,27 @@ class PaperCanvas(QWidget):
         painter.restore()
 
     def _snap_drag(self, threshold_mm: float, *, lock_x: bool = False, lock_y: bool = False) -> None:
-        """Move the selection onto the nearest visible side, center, or repeated gap.
+        """Move the unpinned selection onto the nearest visible side, center, or repeated gap.
 
-        Hidden stacks are not targets and do not extend the box, but they still ride along.
+        A pinned stack stays put and is a snap target. Hidden stacks are not targets.
         A locked axis is the one Shift is holding still.
         """
+        moving_ids = set(self._drag_starts)
         moving = [
             stack_page_polygon(stack).boundingRect()
-            for stack in self.document.selected_stacks()
-            if stack.visible
+            for stack in self.document.stacks
+            if stack.id in moving_ids and stack.visible
         ]
         if not moving:
             return
 
         moving_x = Span(min(rect.left() for rect in moving), max(rect.right() for rect in moving))
         moving_y = Span(min(rect.top() for rect in moving), max(rect.bottom() for rect in moving))
-        selected = {stack.id for stack in self.document.selected_stacks()}
         targets_x: list[Span] = []
         targets_y: list[Span] = []
         stationary: list[tuple[Span, Span]] = []
         for stack in self.document.stacks:
-            if not stack.visible or stack.id in selected:
+            if not stack.visible or stack.id in moving_ids:
                 continue
             rect = stack_page_polygon(stack).boundingRect()
             span_x = Span(rect.left(), rect.right())
@@ -625,7 +629,9 @@ class PaperCanvas(QWidget):
             )
         )
 
-        for stack in self.document.selected_stacks():
+        for stack in self.document.stacks:
+            if stack.id not in moving_ids:
+                continue
             stack.x_mm += pull_x.delta
             stack.y_mm += pull_y.delta
 

@@ -103,6 +103,8 @@ Hover just outside a corner of a selected stack and drag to turn the selection a
 
 Arrow keys move the selection by a coarse distance. Shift with an arrow moves by a fine one. Both are in millimetres. The factory distances are 1 mm and 0.1 mm, and Settings can change them. The arrows stay exact: they do not snap.
 
+**Pin** locks a stack's position and rotation. The button is on the right of that stack's row, opposite the eye. It is filled when the stack is pinned. The stack menu says Pin or Unpin, following the stack you right-clicked, and sets every selected stack. You can still select a pinned stack. Drag, the arrow keys, the corner turn, and the X, Y, and rotation boxes leave it where it is. In a mixed selection the free stacks still move and still snap. Copy, paste, duplicate, and Array leave the original pinned and start the new stacks unpinned.
+
 **Tools → Array** (Ctrl+Shift+A) copies the visible selected boards into a grid of ordinary stacks. The dialog asks for columns, rows, and the horizontal and vertical gap. The sheet updates as those change. Columns and rows count the first cell, so 1 × 1 changes nothing and 3 × 2 adds five tiles. Both gaps start at 2 mm. The dialog stops at 100 cells. One undo removes the grid.
 
 Copy, paste, and duplicate are on the stack menu and the usual chords. Paste keeps the gaps between the copied boards.
@@ -113,9 +115,9 @@ One window, a tab for each open sheet. Under the menu: the sheet tabs, then the 
 
 | Pane | What it is for |
 | --- | --- |
-| Uploaded files | Stacks and their files. **New stack** is the only button. An eye shows or hides a row. Drag a file inside its stack to reorder it. Right-click a stack to add a file, hide it, invert its files, remove it, or copy, paste, duplicate, and array it. |
+| Uploaded files | Stacks and their files. **New stack** is the only button. An eye on the left shows or hides a row. A pin on the right of a stack row locks that stack. Drag a file inside its stack to reorder it. Right-click a stack to pin it, add a file, hide it, invert its files, remove it, or copy, paste, duplicate, and array it. |
 | Paper | The sheet. Rulers stay pinned to the top and left. Their zero is the sheet’s top-left, and a hairline follows the pointer. They are not printed or exported. The wheel zooms the view only. 100% is life size: one screen millimetre per sheet millimetre. The wheel stops at 3000%. The sheet starts fitted in the window. |
-| Inspector | **File post-processing** is the selected file: name, role, path, and **Invert black / white**. **Stack placement** is the primary stack: name, visible, show name on film, mirror, rotation, X/Y, frame, shape, crop marks, then **Invert files**. With several stacks selected, X, Y, and rotation shift them all by the same amount. |
+| Inspector | **File post-processing** is the selected file: name, role, path, and **Invert black / white**. **Stack placement** is the primary stack: name, visible, show name on film, mirror, rotation, X/Y, frame, shape, crop marks, then **Invert files**. With several stacks selected, X, Y, and rotation shift the ones that are not pinned. When the primary stack is pinned, those three boxes ignore edits. |
 
 The stack you clicked last is the primary. That is the one the inspector shows. A `*` on a tab means that sheet differs from its last save. Each sheet keeps its own zoom and pan. The millimetre/inch box is the window’s, and it stays when you change tabs.
 

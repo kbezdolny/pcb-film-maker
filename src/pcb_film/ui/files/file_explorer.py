@@ -21,6 +21,7 @@ from pcb_film.sheet.stack import BoardStack
 from pcb_film.ui.files.layer_list import (
     ROLE_FOLDED,
     ROLE_LAYER,
+    ROLE_PINNED,
     ROLE_SHOWN,
     ROLE_STACK,
     ROLE_SUFFIX,
@@ -77,6 +78,7 @@ class FileExplorer(QWidget):
         self.list.layer_moved.connect(self._on_layer_moved)
         self.list.fold_clicked.connect(self._toggle_collapsed)
         self.list.eye_clicked.connect(self._toggle_row_visible)
+        self.list.pin_clicked.connect(self._toggle_pinned)
         layout.addWidget(self.list, 1)
 
         self.document.structure_changed.connect(self.refresh)
@@ -117,6 +119,7 @@ class FileExplorer(QWidget):
             header.setData(ROLE_LAYER, None)
             header.setData(ROLE_FOLDED, collapsed)
             header.setData(ROLE_SHOWN, stack.visible)
+            header.setData(ROLE_PINNED, stack.pinned)
             header.setToolTip(stack.name)
             header.setFlags(header.flags() | Qt.ItemFlag.ItemIsSelectable)
             font = header.font()
@@ -155,6 +158,14 @@ class FileExplorer(QWidget):
             stack.visible = not stack.visible
 
         self.document.notify_structure()
+
+    def _toggle_pinned(self, item: QListWidgetItem) -> None:
+        """The pin on a stack row toggles that stack, and leaves the rest of the selection."""
+        stack_id = item.data(ROLE_STACK)
+        stack = self.document.stack_by_id(stack_id) if isinstance(stack_id, str) else None
+        if stack is None:
+            return
+        self.document.set_stacks_pinned([stack], not stack.pinned)
 
     def _toggle_collapsed(self, stack_id: str) -> None:
         if stack_id in self._collapsed:
@@ -244,6 +255,10 @@ class FileExplorer(QWidget):
 
     def _stack_menu(self, menu: QMenu, *, fold: bool = True) -> None:
         self._visible_action(menu, self._selected_stack_visible(), self._set_stack_visible)
+        primary = self.document.selected_stack()
+        pinned = primary is not None and primary.pinned
+        pin = menu.addAction("Unpin" if pinned else "Pin")
+        pin.triggered.connect(lambda _checked=False, lock=not pinned: self.document.set_selected_pinned(lock))
         invert = menu.addAction("Invert files")
         invert.setEnabled(any(stack.layers for stack in self.document.selected_stacks()))
         invert.triggered.connect(self.document.invert_selected_files)
