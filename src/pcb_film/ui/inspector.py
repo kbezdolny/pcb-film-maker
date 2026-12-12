@@ -238,6 +238,10 @@ class Inspector(QWidget):
             self.marks_check,
         ):
             widget.setEnabled(enabled)
+        locked = stack is not None and stack.pinned
+        self.x_spin.setEnabled(enabled and not locked)
+        self.y_spin.setEnabled(enabled and not locked)
+        self.rot_spin.setEnabled(enabled and not locked)
         several = len(stacks) > 1
         self.place_box.setTitle(f"Stack placement ({len(stacks)})" if several else "Stack placement")
         self.group_hint.setVisible(several)
@@ -355,5 +359,8 @@ class Inspector(QWidget):
     def _shift_stacks(self, stacks: list[BoardStack], attr: str, delta: float) -> None:
         if delta == 0.0:
             return
+        placement = attr in ("x_mm", "y_mm", "rotation_deg")
         for stack in stacks:
+            if placement and stack.pinned:
+                continue
             setattr(stack, attr, getattr(stack, attr) + delta)

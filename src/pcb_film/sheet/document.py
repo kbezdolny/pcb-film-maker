@@ -336,6 +336,7 @@ class FilmDocument(QObject):
                 stack.frame_shape,
                 stack.show_crop_marks,
                 stack.visible,
+                stack.pinned,
             )
             for stack in self.stacks
         )
@@ -382,6 +383,7 @@ class FilmDocument(QObject):
             frame_shape,
             show_crop_marks,
             stack_visible,
+            pinned,
         ) in stacks:
             stack.name = name
             stack.layers = []
@@ -399,6 +401,7 @@ class FilmDocument(QObject):
             stack.frame_shape = frame_shape
             stack.show_crop_marks = show_crop_marks
             stack.visible = stack_visible
+            stack.pinned = pinned
             restored.append(stack)
 
         self.stacks = restored
@@ -473,8 +476,8 @@ class FilmDocument(QObject):
         return True
 
     def nudge_selected_stacks(self, dx_mm: float, dy_mm: float) -> bool:
-        """Move every selected stack by the same amount. Repeated nudges are one undo."""
-        stacks = self.selected_stacks()
+        """Move every selected stack that is not pinned. Repeated nudges are one undo."""
+        stacks = self.movable_stacks()
         if not stacks or (dx_mm == 0.0 and dy_mm == 0.0):
             return False
 
@@ -485,6 +488,26 @@ class FilmDocument(QObject):
 
         self.notify_changed()
         return True
+
+    def movable_stacks(self) -> list[BoardStack]:
+        """Selected stacks whose position and rotation can still change."""
+        return [stack for stack in self.selected_stacks() if not stack.pinned]
+
+    def set_stacks_pinned(self, stacks: list[BoardStack], pinned: bool) -> bool:
+        """Pin or unpin these stacks. One undo restores the click."""
+        chosen = [stack for stack in stacks if stack.pinned != pinned]
+        if not chosen:
+            return False
+
+        self.remember()
+        for stack in chosen:
+            stack.pinned = pinned
+        self.notify_structure()
+        return True
+
+    def set_selected_pinned(self, pinned: bool) -> bool:
+        """Pin or unpin the selection. The menu uses the primary stack's state."""
+        return self.set_stacks_pinned(self.selected_stacks(), pinned)
 
     def move_selected_layer(self, delta: int) -> bool:
         stack = self.selected_stack()

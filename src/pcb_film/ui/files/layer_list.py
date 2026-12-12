@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -13,6 +13,7 @@ from PySide6.QtGui import (
     QKeyEvent,
     QMouseEvent,
     QPainter,
+    QPainterPath,
     QPen,
 )
 from PySide6.QtWidgets import (
@@ -33,6 +34,8 @@ ROLE_FOLDED = Qt.ItemDataRole.UserRole + 2
 ROLE_SHOWN = Qt.ItemDataRole.UserRole + 3
 # The quiet text after a file name: its role, and "inverted" when that file is flipped.
 ROLE_SUFFIX = Qt.ItemDataRole.UserRole + 4
+# True when that stack is pinned. File rows leave it unset.
+ROLE_PINNED = Qt.ItemDataRole.UserRole + 5
 # The chevron column is shared by the stack name and the files under it, so the names line up.
 _CHEVRON = 14
 # Space between the arrow and the name. The fold hit still covers everything left of the name.
@@ -85,6 +88,47 @@ def _eye_rect(text_rect: QRect) -> QRect:
 
 def _name_left(text_rect: QRect) -> int:
     return _eye_rect(text_rect).right() + 1 + _CHEVRON_GAP
+
+
+def _pin_rect(text_rect: QRect) -> QRect:
+    """The pin sits on the right of a stack row, opposite the eye."""
+    return QRect(text_rect.right() - _EYE + 1, text_rect.top(), _EYE, text_rect.height())
+
+
+def _pushpin_path() -> QPainterPath:
+    """The reference thumbtack: a small cap on a wider head, then the needle."""
+    cached = getattr(_pushpin_path, "path", None)
+    if cached is not None:
+        return cached
+    cap = QPainterPath()
+    cap.addRoundedRect(QRectF(-1.85, -6.55, 3.7, 2.35), 0.7, 0.7)
+    head = QPainterPath()
+    head.addRoundedRect(QRectF(-3.35, -4.45, 6.7, 2.55), 0.75, 0.75)
+    needle = QPainterPath()
+    needle.moveTo(-0.36, -2.05)
+    needle.lineTo(0.36, -2.05)
+    needle.lineTo(0.05, 5.7)
+    needle.lineTo(-0.05, 5.7)
+    needle.closeSubpath()
+    path = cap.united(head).united(needle)
+    _pushpin_path.path = path  # type: ignore[attr-defined]
+    return path
+
+
+def _draw_pin(painter: QPainter, rect: QRect, color: QColor, *, filled: bool) -> None:
+    """The pushpin from the reference: head up-right, needle down-left."""
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.translate(float(rect.center().x()), float(rect.center().y()) + 0.2)
+    painter.rotate(40)
+    pen = QPen(color)
+    pen.setWidthF(1.05)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(Qt.PenStyle.NoPen if filled else pen)
+    painter.setBrush(color if filled else Qt.BrushStyle.NoBrush)
+    painter.drawPath(_pushpin_path())
+    painter.restore()
 
 
 def _draw_chevron(painter: QPainter, rect: QRect, folded: bool, color: QColor) -> None:
@@ -150,6 +194,7 @@ class LayerList(QListWidget):
     multi_clicked = Signal(QListWidgetItem, int)
     fold_clicked = Signal(str)
     eye_clicked = Signal(QListWidgetItem)
+    pin_clicked = Signal(QListWidgetItem)
     _LINE = QColor(30, 120, 220)
 
     def __init__(self) -> None:
@@ -190,7 +235,7 @@ class LayerList(QListWidget):
         if self._modified_press(event):
             event.accept()
             return
-        if self._eye_press(event) or self._fold_press(event):
+        if self._pin_press(event) or self._eye_press(event) or self._fold_press(event):
             event.accept()
             return
         super().mousePressEvent(event)
@@ -239,6 +284,20 @@ class LayerList(QListWidget):
         if not _eye_rect(text_rect).contains(pos):
             return False
         self.eye_clicked.emit(item)
+        return True
+
+    def _pin_press(self, event: QMouseEvent) -> bool:
+        """The pin on the right of a stack row locks or unlocks that stack."""
+        found = self._row_at(event)
+        if found is None:
+            return False
+        item, pos = found
+        if item.data(ROLE_PINNED) is None:
+            return False
+        text_rect = _item_text_rect(self, self.visualItemRect(item))
+        if not _pin_rect(text_rect).contains(pos):
+            return False
+        self.pin_clicked.emit(item)
         return True
 
     def _fold_press(self, event: QMouseEvent) -> bool:
@@ -397,8 +456,10 @@ class _InsetSelectionDelegate(QStyledItemDelegate):
         if shown is not None:
             _draw_eye(painter, _eye_rect(text_rect), muted, closed=shown is False)
         metrics = QFontMetrics(opt.font)
+        pinned = index.data(ROLE_PINNED)
         suffix_width = metrics.horizontalAdvance(suffix) + 8 if suffix else 0
-        name_width = max(0, text_rect.right() - _name_left(text_rect) - suffix_width)
+        pin_reserve = _EYE + 2 if pinned is not None else 0
+        name_width = max(0, text_rect.right() - _name_left(text_rect) - suffix_width - pin_reserve)
         shown_name = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, name_width)
         name_rect = QRect(_name_left(text_rect), text_rect.top(), name_width, text_rect.height())
         painter.setFont(opt.font)
@@ -417,3 +478,5 @@ class _InsetSelectionDelegate(QStyledItemDelegate):
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                 suffix,
             )
+        if pinned is not None:
+            _draw_pin(painter, _pin_rect(text_rect), ink if pinned else muted, filled=bool(pinned))

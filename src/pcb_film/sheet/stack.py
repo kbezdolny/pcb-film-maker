@@ -47,9 +47,14 @@ class BoardStack:
     frame_shape: str = FRAME_OUTLINE
     show_crop_marks: bool = True
     visible: bool = True
+    # A pinned stack stays where it is. Copy, paste, duplicate, and Array start unpinned.
+    pinned: bool = False
 
     def clone(self) -> BoardStack:
-        """A new stack with the same files and placement. Ids are new."""
+        """A new stack with the same files and placement. Ids are new.
+
+        The copy is not pinned. The original keeps its own lock.
+        """
         return BoardStack(
             name=self.name,
             layers=[clone_layer(layer) for layer in self.layers],

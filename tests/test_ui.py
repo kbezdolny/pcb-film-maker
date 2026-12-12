@@ -1044,7 +1044,8 @@ def test_invert_files_flips_every_file_in_the_selection(qapp, fixture_dir: Path)
     header = _stack_header(window, document.stacks[0].id)
     stack_menu = window.explorer.menu_for(header)
     labels = [action.text() for action in stack_menu.actions()]
-    assert labels[labels.index("Visible") + 1] == "Invert files"
+    assert labels[labels.index("Visible") + 1] == "Pin"
+    assert labels[labels.index("Pin") + 1] == "Invert files"
     file_menu = window.explorer.menu_for(_file_row(window, copper.id))
     assert all(action.text() != "Invert files" for action in file_menu.actions())
 
